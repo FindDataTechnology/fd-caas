@@ -90,3 +90,31 @@ def compose_checked(spec: dict, theme: dict | None = None) -> str:
     if a != b:
         raise ValueError("compose_checked: 产物非确定性（双跑不一致），拒绝")
     return a
+
+
+def _total_duration(spec: dict) -> float:
+    return round(sum(float(s.get("duration_s") or 0)
+                     for s in (spec.get("scenes") or []) if isinstance(s, dict)), 4)
+
+
+def preview_html(spec: dict, theme: dict | None = None, t: float = 0.0) -> str:
+    """单帧预览的确定性产物：把 composition 停在 t 秒（seek(t) 烘焙进页面）。
+
+    静态出口（chromium 截图）载入即见第 t 帧，不产整片、不计整片成本。t 夹到
+    [0, 总时长]。预览与整片同 composition/同引擎（由调用方用同 spec 渲染），故所见即所得。
+    """
+    dur = _total_duration(spec)
+    tt = max(0.0, min(float(t), dur))
+    html = compose_from_spec(spec, theme)
+    injected = (
+        "<script>try{if(window.__hf&&window.__hf.seek){window.__hf.seek(%s);}}"
+        "catch(e){}</script>" % _fmt_js(tt)
+    )
+    marker = "</body>"
+    if marker not in html:
+        return html + injected
+    return html.replace(marker, injected + marker, 1)
+
+
+def _fmt_js(v: float) -> str:
+    return f"{float(v):.4f}"

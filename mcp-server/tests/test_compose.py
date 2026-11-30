@@ -90,3 +90,14 @@ def test_bar_with_rows_binding():
                           "props": {"kicker": "k", "title": "t", "series": series}}])
     html = compose_from_spec(spec, THEME)
     assert "cmp-c" in html and "1.0000" in html  # 比例烘焙进 seek，随 html 内联
+
+
+def test_preview_html():
+    from mcp_server.tools.compose import preview_html
+    html = preview_html(_spec(), THEME, t=2.0)
+    assert "window.__hf" in html and "seek(2.0000)" in html
+    assert html.count("</body>") == 1
+    assert preview_html(_spec(), THEME, 2.0) == preview_html(_spec(), THEME, 2.0)  # 确定性
+    # 夹到总时长（4+3+5=12）
+    assert "seek(12.0000)" in preview_html(_spec(), THEME, t=9999)
+    assert "seek(0.0000)" in preview_html(_spec(), THEME, t=-5)

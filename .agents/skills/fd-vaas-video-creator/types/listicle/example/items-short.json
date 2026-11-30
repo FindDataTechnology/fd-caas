@@ -1,7 +1,7 @@
 {
   "title": "本季度 AI 编程助手首选",
   "items": [
-    { "title": "Claude Code", "text": "终端原生、长上下文、多步自主执行" }
+    { "rank": 1, "title": "Claude Code", "desc": "终端原生、长上下文、多步自主执行" }
   ],
   "source": "你的机构整理"
 }

@@ -1,9 +1,9 @@
 {
   "title": "2026 三款 AI 编程助手",
   "items": [
-    { "title": "GitHub Copilot", "text": "生态最广、企业铺货最成熟" },
-    { "title": "Cursor", "text": "编辑器深度集成、Tab 补全流畅" },
-    { "title": "Claude Code", "text": "终端原生、长上下文、多步自主执行" }
+    { "rank": 3, "title": "GitHub Copilot", "desc": "生态最广、企业铺货最成熟" },
+    { "rank": 2, "title": "Cursor", "desc": "编辑器深度集成、Tab 补全流畅" },
+    { "rank": 1, "title": "Claude Code", "desc": "终端原生、长上下文、多步自主执行" }
   ],
   "source": "你的机构整理"
 }
