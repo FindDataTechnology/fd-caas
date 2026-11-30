@@ -24,10 +24,12 @@
 
 ## 5. 验收
 
-- [ ] 5.1 事故复演：把盘填到阈值 → 探针 degraded + 告警（不再静默）；GC 后恢复 ok。
-- [ ] 5.2 断网/停容器 → unreachable 告警；引擎版本不符 → doctor:engine 告警。
+- [x] 5.1 事故复演：把盘填到阈值 → 探针 degraded + 告警（不再静默）；GC 后恢复 ok。
+- [x] 5.2 断网/停容器 → unreachable 告警；引擎版本不符 → doctor:engine 告警。
 - [ ] 5.3 runbook 演练：升级→验证→回滚 全程命令化、出片不中断。
 
 
 > 实施记录(2026-12-01, cheap9 实跑验证)：probe.mjs 四态判据全对(ok/disk/chrome/engine/render/unreachable)、真跑 ok(出片1838B)；run-render-probe.sh+render-probe.timer(09:20)+gc.sh+render-gc.timer(04:10) 已 enable，GC 55%→49%；gate.sh 对 sha-a0eeeb5 PASS(双渲一致)；roll.sh 过 gate 再滚+失败自动回滚；RUNBOOK.md。已登记 chain-probes(reader=host-timer, fd-infra-deploy 84e553bd, check_chain_probes 加 host-timer 分支、自证10/10)。
 > 余项：alert 推送路由(systemd 失败仅本地 systemd/journal + 日志，尚未接人手告警通道)；4.2 CI 后置 selftest job 未接(当前靠 roll.sh 调 gate.sh)。
+
+> 告警通道已复用（2026-12-01）：不另造——把 render-plane-health 并入既有 cheap9-health-alerts(15min, Mattermost=F_ALERT_WEBHOOK_URL + 邮件 SMTP) 的 facts[checks]（fd-infra-deploy 48f1fd8d）。渲染面 roll.sh 加 -p 8099:8099 使节点可达；k8s pod→节点:8099 实测可达；手动 job 日志确认 render-plane-health ok=true engine@0.10.2，healthy→quiet 不发、不健康即经原 dispatch 推送。
