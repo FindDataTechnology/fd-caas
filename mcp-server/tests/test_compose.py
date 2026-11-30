@@ -101,3 +101,13 @@ def test_preview_html():
     # 夹到总时长（4+3+5=12）
     assert "seek(12.0000)" in preview_html(_spec(), THEME, t=9999)
     assert "seek(0.0000)" in preview_html(_spec(), THEME, t=-5)
+
+
+def test_spec_to_storyboard_html_full():
+    from mcp_server.tools.compose import spec_to_storyboard
+    sb = spec_to_storyboard(_spec(), THEME)
+    assert sb["scenes"][0]["kind"] == "html_full"
+    assert sb["scenes"][0]["duration_s"] == 12.0  # 4+3+5
+    assert 'data-composition-id="main"' in sb["scenes"][0]["html"]
+    # 确定性 + 零外链（compose 内已校验零外链，整编不抛即证明）
+    assert spec_to_storyboard(_spec(), THEME) == sb

@@ -97,6 +97,21 @@ def _total_duration(spec: dict) -> float:
                      for s in (spec.get("scenes") or []) if isinstance(s, dict)), 4)
 
 
+def spec_to_storyboard(spec: dict, theme: dict | None = None) -> dict:
+    """spec → render_video(storyboard=…) 的入参：单 html_full 场景，直接出片。
+
+    compose 产物已是全页 seek 契约 HTML，正好是 `html_full`（caller-supplied full-page
+    HTML）所需的形状；因此「代码生成视频」的端到端出片 = 本函数 + render_video，
+    无需为 spec 新增 MCP 工具。同一 spec 同一 html → 同字节流（确定性）。
+    """
+    html = compose_from_spec(spec, theme)
+    return {
+        "size": spec.get("size") or [1080, 1920],
+        "scenes": [{"kind": "html_full", "duration_s": _total_duration(spec),
+                    "html": html}],
+    }
+
+
 def preview_html(spec: dict, theme: dict | None = None, t: float = 0.0) -> str:
     """单帧预览的确定性产物：把 composition 停在 t 秒（seek(t) 烘焙进页面）。
 
