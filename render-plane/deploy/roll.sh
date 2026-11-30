@@ -10,7 +10,7 @@ OLD=$(docker inspect "$NAME" --format '{{.Config.Image}}' 2>/dev/null || echo NO
 echo "== old image (rollback target): $OLD =="
 TS=$(date +%Y%m%d%H%M); PREV="$NAME-prev-$TS"
 docker stop "$NAME" >/dev/null && docker rename "$NAME" "$PREV"
-docker run -d --name "$NAME" --network "$NET" --restart unless-stopped --shm-size "$SHM" "$TAG" >/dev/null
+docker run -d --name "$NAME" --network "$NET" --restart unless-stopped --shm-size "$SHM" -p 8099:8099 "$TAG" >/dev/null
 sleep 6
 VER=$(docker exec "$NAME" node -e "fetch('http://localhost:8099/v1/version').then(r=>r.json()).then(x=>console.log(x.engine)).catch(()=>process.exit(1))" 2>/dev/null || true)
 echo "== new engine: ${VER:-<none>} =="
