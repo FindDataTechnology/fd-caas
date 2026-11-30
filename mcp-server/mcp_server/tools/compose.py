@@ -36,6 +36,7 @@ COMPONENTS: dict[str, Any] = {
     "number": _C.big_number,
     "bar": _C.bar_chart,
     "label": _C.section_label,
+    "ranking": _C.ranking_list,
 }
 
 
@@ -76,3 +77,16 @@ def compose_from_spec(spec: dict, theme: dict | None = None) -> str:
         "tracks": tracks,
     }
     return build_composition_html(comp_spec, theme or {})
+
+
+def compose_checked(spec: dict, theme: dict | None = None) -> str:
+    """AI 写代码入口的输出门：compose 两次 → 断言字节一致（确定性）+ 构建期已零外链。
+
+    LLM 从意图/剧本产出 spec，必须经此门：不通过即拒绝（随机源/外链/非确定性），
+    不把不可复现的产物交给渲染。出图/文生视频车道不在此路径（纯 HTML 确定性渲染）。
+    """
+    a = compose_from_spec(spec, theme)
+    b = compose_from_spec(spec, theme)
+    if a != b:
+        raise ValueError("compose_checked: 产物非确定性（双跑不一致），拒绝")
+    return a

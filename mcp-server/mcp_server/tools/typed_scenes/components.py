@@ -24,7 +24,8 @@ from __future__ import annotations
 
 import html as _html
 
-__all__ = ["title_card", "bullet_card", "big_number", "bar_chart", "section_label"]
+__all__ = ["title_card", "bullet_card", "big_number", "bar_chart", "section_label",
+           "ranking_list", "series_from_rows"]
 
 
 def _esc(v) -> str:
@@ -220,5 +221,58 @@ def bar_chart(kicker: str, title: str, series: list[dict],
         "var t=document.getElementById('hf-{u}-val'+i);\n"
         "   if(b)b.style.height=(fr[i]*H*q).toFixed(2)+'px';\n"
         "   if(t)t.textContent=(Math.round(vals[i]*q*100)/100).toString();}\n"
+    )
+    return {"html": html, "seek_js": _seek(body)}
+
+
+def series_from_rows(rows: list[dict], *, label_key: str = "label",
+                     value_key: str = "value") -> list[dict]:
+    """把一份数据快照的行映射为图表 series（数据绑定的最小映射件）。
+
+    确定性、只认给定快照（调用方负责取快照并标 as_of；渲染期不读实时源）。
+    空行或缺键 MUST 明确报错，绝不静默出空图。
+    """
+    if not rows:
+        raise ValueError("series_from_rows: rows 为空（数据缺失，不得静默出空图）")
+    out = []
+    for i, r in enumerate(rows):
+        if not isinstance(r, dict) or label_key not in r or value_key not in r:
+            raise ValueError(f"series_from_rows: 第 {i} 行缺 {label_key}/{value_key}")
+        out.append({"label": str(r[label_key]), "value": float(r[value_key])})
+    return out
+
+
+def ranking_list(items: list[dict], duration_s: float, *, uid: str) -> dict:
+    """榜单/排名卡：逐条按排名弹出（rank 从大到小或给定顺序）。items=[{rank,title,desc?}]。"""
+    u = _uid(uid)
+    if not items:
+        raise ValueError("ranking_list: items 不能为空")
+    n = len(items)
+    cards = "".join(
+        f'<div class="rk" id="hf-{u}-r{i}" style="opacity:0">'
+        f'<span class="rank">{_esc(it.get("rank", i + 1))}</span>'
+        f'<span class="rt">{_esc(it.get("title", ""))}</span>'
+        + (f'<span class="rd">{_esc(it.get("desc"))}</span>' if it.get("desc") else "")
+        + "</div>"
+        for i, it in enumerate(items)
+    )
+    html = (
+        "<style>" + _BASE_CSS +
+        f".cmp-{u}{{flex-direction:column;justify-content:center;padding:64px 72px;gap:16px}}"
+        f".cmp-{u} .rk{{display:flex;align-items:center;gap:22px;padding:18px 24px;"
+        "border-radius:14px;background:rgba(0,0,0,.04)}"
+        f".cmp-{u} .rank{{font-size:44px;font-weight:900;min-width:64px;text-align:center;"
+        "color:var(--vaas-palette-0,#0a6)}}"
+        f".cmp-{u} .rt{{font-size:40px;font-weight:700;flex:1}}"
+        f".cmp-{u} .rd{{font-size:26px;opacity:.7}}"
+        "</style>"
+        f'<div class="cmp cmp-{u}">{cards}</div>'
+    )
+    body = (
+        f"  var d={_num(duration_s)};var p=Math.min(1,Math.max(0,lt/d));\n"
+        f"  for(var i=0;i<{n};i++){{var e=document.getElementById('hf-{u}-r'+i);if(!e)continue;"
+        "var q=Math.min(1,Math.max(0,(p-(0.05+0.12*i))/0.18));"
+        "e.style.opacity=q.toFixed(3);"
+        "e.style.transform='translateX('+((40*(1-q)).toFixed(2))+'px)';}\n"
     )
     return {"html": html, "seek_js": _seek(body)}

@@ -4,6 +4,8 @@
 无 </script / 随机 / Date）、bar 数值烘焙、经真实 build_composition_html 整编。
 """
 
+import pytest
+
 from mcp_server.tools.composition import build_composition_html
 from mcp_server.tools.typed_scenes import components as C
 
@@ -83,3 +85,25 @@ def test_integration_build_composition():
     assert 'data-composition-id="main"' in html
     assert "cmp-intro" in html and "示例标题" in html
     assert "window.__hf" in html
+
+
+def test_series_from_rows():
+    assert C.series_from_rows([{"label": "A", "value": 3}, {"label": "B", "value": 5}]) == \
+        [{"label": "A", "value": 3.0}, {"label": "B", "value": 5.0}]
+    with pytest.raises(ValueError):
+        C.series_from_rows([])
+    with pytest.raises(ValueError):
+        C.series_from_rows([{"label": "A"}])
+
+
+def test_ranking_deterministic_external_theme():
+    from mcp_server.tools._scene_guard import find_external_refs
+    items = [{"rank": 1, "title": "x"}, {"rank": 2, "title": "y", "desc": "d"}]
+    a = C.ranking_list(items, 5.0, uid="rk")
+    b = C.ranking_list(items, 5.0, uid="rk")
+    assert a == b
+    assert find_external_refs(a["html"]) == []
+    assert "var(--vaas-" in a["html"]
+    assert a["seek_js"].startswith("function(lt){")
+    with pytest.raises(ValueError):
+        C.ranking_list([], 3.0, uid="z")

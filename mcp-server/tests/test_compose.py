@@ -72,3 +72,21 @@ def test_props_mismatch_raises():
 def test_registry_components_present():
     for name in ("title", "bullet", "number", "bar", "label"):
         assert name in COMPONENTS
+
+
+def test_ranking_component_and_checked():
+    from mcp_server.tools.compose import compose_checked
+    spec = _spec(scenes=[{"id": "r", "component": "ranking", "duration_s": 4,
+                          "props": {"items": [{"rank": 1, "title": "A"}, {"rank": 2, "title": "B"}]}}])
+    html = compose_from_spec(spec, THEME)
+    assert "cmp-r" in html
+    assert compose_checked(spec, THEME) == compose_checked(spec, THEME)
+
+
+def test_bar_with_rows_binding():
+    from mcp_server.tools.typed_scenes.components import series_from_rows
+    series = series_from_rows([{"label": "A", "value": 10}, {"label": "B", "value": 30}])
+    spec = _spec(scenes=[{"id": "c", "component": "bar", "duration_s": 5,
+                          "props": {"kicker": "k", "title": "t", "series": series}}])
+    html = compose_from_spec(spec, THEME)
+    assert "cmp-c" in html and "1.0000" in html  # 比例烘焙进 seek，随 html 内联
