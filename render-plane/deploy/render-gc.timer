@@ -1,0 +1,7 @@
+[Unit]
+Description=Daily VAAS render host GC
+[Timer]
+OnCalendar=*-*-* 04:10:00
+Persistent=true
+[Install]
+WantedBy=timers.target

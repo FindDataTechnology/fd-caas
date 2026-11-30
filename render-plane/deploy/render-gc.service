@@ -1,0 +1,6 @@
+[Unit]
+Description=VAAS render host image/disk GC
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/opt/fd/render-gc/gc.sh

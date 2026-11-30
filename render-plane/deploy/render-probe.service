@@ -1,0 +1,6 @@
+[Unit]
+Description=VAAS render plane daily chain probe
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/opt/fd/render-probe/run-render-probe.sh
