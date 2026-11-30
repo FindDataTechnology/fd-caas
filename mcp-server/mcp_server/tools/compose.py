@@ -1,0 +1,78 @@
+"""类型化场景 spec → composition（change deepen-code-generated-video · task 2）。
+
+把「场景清单」编译成一整片确定性 composition HTML：每个 scene 指定组件 + 时长 +
+props，按累计起点装配为 visual clips，再交 `build_composition_html`（零外链校验、
+seek(t) 运行时）。这是「代码生成视频」的高层入口：builder/数据绑定/AI 写代码都产出
+这种 spec，而不必各自手写整页 HTML。
+
+spec 形状::
+
+    {
+      "size": [1080, 1920], "fps": 30,
+      "scenes": [
+        {"id": "s0", "component": "title",  "duration_s": 4,
+         "props": {"kicker": "行业周报", "title": "本周三件事"}},
+        {"id": "s1", "component": "bar",    "duration_s": 6,
+         "props": {"kicker": "数据", "title": "本月分布",
+                   "series": [{"label": "A", "value": 10}, ...]}},
+      ],
+      "subtitles": [{"start": 0.0, "duration": 1.2, "text": "第一句"}]  # 可选，透传
+    }
+
+业务映射（数据→哪个组件）归调用方；本模块只做确定性编译与校验。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .composition import build_composition_html
+from .typed_scenes import components as _C
+
+# 组件注册表：spec.scenes[].component 名字 → 组件工厂
+COMPONENTS: dict[str, Any] = {
+    "title": _C.title_card,
+    "bullet": _C.bullet_card,
+    "number": _C.big_number,
+    "bar": _C.bar_chart,
+    "label": _C.section_label,
+}
+
+
+def compose_from_spec(spec: dict, theme: dict | None = None) -> str:
+    """类型化场景 spec → 确定性 composition HTML（整页、零外链）。"""
+    scenes = spec.get("scenes") or []
+    if not scenes:
+        raise ValueError("spec.scenes 不能为空")
+    start = 0.0
+    visual: list[dict] = []
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            raise ValueError(f"scene[{i}] 必须是对象")
+        name = sc.get("component")
+        if name not in COMPONENTS:
+            raise ValueError(f"scene[{i}] 未知组件 {name!r}；可用 {sorted(COMPONENTS)}")
+        dur = float(sc.get("duration_s") or 0)
+        if dur <= 0:
+            raise ValueError(f"scene[{i}] duration_s 必须 > 0")
+        uid = str(sc.get("id") or f"sc{i}")
+        props = dict(sc.get("props") or {})
+        try:
+            clip = COMPONENTS[name](**props, duration_s=dur, uid=uid)
+        except TypeError as e:
+            raise ValueError(f"scene[{i}] 组件 {name!r} props 不匹配：{e}") from e
+        visual.append({"start": round(start, 4), "duration": round(dur, 4), **clip})
+        start = round(start + dur, 4)
+
+    tracks: list[dict] = [{"index": 0, "kind": "visual", "clips": visual}]
+    subs = spec.get("subtitles") or []
+    if subs:
+        tracks.append({"index": 1, "kind": "subtitle", "clips": subs})
+
+    comp_spec = {
+        "size": spec.get("size") or [1080, 1920],
+        "duration_s": round(start, 4),
+        "fps": int(spec.get("fps") or 30),
+        "tracks": tracks,
+    }
+    return build_composition_html(comp_spec, theme or {})
