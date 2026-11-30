@@ -47,7 +47,10 @@ def _num(v) -> str:
 def _seek(fn_body: str) -> str:
     if "</script" in fn_body.lower():
         raise ValueError("seek_js 不得包含 </script")
-    return "function(lt){\n" + fn_body + "\n}"
+    # 统一注入 easeOutCubic（借 Remotion/GSAP 缓动模型，翻译为纯 seek(t) 数学）：
+    # 入场不再线性，观感更"顺"；纯函数、无随机/时间，确定性不变。
+    ease = "var E=function(x){return 1-Math.pow(1-x,3);};\n"
+    return "function(lt){\n" + ease + fn_body + "\n}"
 
 
 # 各组件共用的极简 CSS 基座（卡片定位为满舞台层，靠 flex 排布）
@@ -71,7 +74,7 @@ def section_label(text: str, duration_s: float, *, uid: str) -> dict:
     body = (
         f"  var d={_num(duration_s)};var p=Math.min(1,Math.max(0,lt/d));\n"
         f"  var e=document.getElementById('hf-{u}-lbl');if(!e)return;\n"
-        "  var q=Math.min(1,Math.max(0,(p-0.05)/0.3));\n"
+        "  var q=E(Math.min(1,Math.max(0,(p-0.05)/0.3)));\n"
         "  e.style.opacity=q.toFixed(3);\n"
         f"  e.style.transform='translateY('+((-8*(1-q)).toFixed(2))+'px)';\n"
     )
@@ -98,8 +101,8 @@ def title_card(kicker: str, title: str, duration_s: float, *, uid: str) -> dict:
     body = (
         f"  var d={_num(duration_s)};var p=Math.min(1,Math.max(0,lt/d));\n"
         f"  var k=document.getElementById('hf-{u}-k');var t=document.getElementById('hf-{u}-t');\n"
-        "  var pk=Math.min(1,Math.max(0,(p-0.05)/0.25));\n"
-        "  var pt=Math.min(1,Math.max(0,(p-0.25)/0.30));\n"
+        "  var pk=E(Math.min(1,Math.max(0,(p-0.05)/0.25)));\n"
+        "  var pt=E(Math.min(1,Math.max(0,(p-0.25)/0.30)));\n"
         "  if(k){k.style.opacity=pk.toFixed(3);k.style.transform="
         "'translateY('+((-10*(1-pk)).toFixed(2))+'px)';}\n"
         "  if(t){t.style.opacity=pt.toFixed(3);t.style.transform="
@@ -139,7 +142,7 @@ def bullet_card(kicker: str, heading: str, bullets: list[str],
         "  if(k)k.style.opacity=Math.min(1,Math.max(0,(p-0.03)/0.15)).toFixed(3);\n"
         "  if(h)h.style.opacity=Math.min(1,Math.max(0,(p-0.10)/0.20)).toFixed(3);\n"
         f"  for(var i=0;i<{n};i++){{var e=document.getElementById('hf-{u}-b'+i);if(!e)continue;"
-        "var q=Math.min(1,Math.max(0,(p-(0.20+0.12*i))/0.16));"
+        "var q=E(Math.min(1,Math.max(0,(p-(0.20+0.12*i))/0.16)));"
         "e.style.opacity=q.toFixed(3);e.style.transform='translateX('+((-24*(1-q)).toFixed(2))+'px)';}\n"
     )
     return {"html": html, "seek_js": _seek(body)}
@@ -165,7 +168,7 @@ def big_number(label: str, value, duration_s: float, unit: str = "", *, uid: str
     )
     body = (
         f"  var d={_num(duration_s)};var p=Math.min(1,Math.max(0,lt/d));\n"
-        f"  var q=Math.min(1,Math.max(0,(p-0.10)/0.55));\n"
+        f"  var q=E(Math.min(1,Math.max(0,(p-0.10)/0.55)));\n"
         f"  var e=document.getElementById('hf-{u}-n');if(!e)return;\n"
         f"  var v={_num(target)}*q;\n"
         "  e.textContent=(Math.round(v*100)/100).toString();\n"
@@ -214,7 +217,7 @@ def bar_chart(kicker: str, title: str, series: list[dict],
     frac_js = ",".join(_num(f) for f in fracs)
     body = (
         f"  var d={_num(duration_s)};var p=Math.min(1,Math.max(0,lt/d));\n"
-        f"  var q=Math.min(1,Math.max(0,(p-0.10)/0.60));\n"
+        f"  var q=E(Math.min(1,Math.max(0,(p-0.10)/0.60)));\n"
         f"  var fr=[{frac_js}];var vals=[{','.join(_num(v) for v in values)}];\n"
         "  var H=520;\n"
         f"  for(var i=0;i<fr.length;i++){{var b=document.getElementById('hf-{u}-v'+i);"
@@ -271,7 +274,7 @@ def ranking_list(items: list[dict], duration_s: float, *, uid: str) -> dict:
     body = (
         f"  var d={_num(duration_s)};var p=Math.min(1,Math.max(0,lt/d));\n"
         f"  for(var i=0;i<{n};i++){{var e=document.getElementById('hf-{u}-r'+i);if(!e)continue;"
-        "var q=Math.min(1,Math.max(0,(p-(0.05+0.12*i))/0.18));"
+        "var q=E(Math.min(1,Math.max(0,(p-(0.05+0.12*i))/0.18)));"
         "e.style.opacity=q.toFixed(3);"
         "e.style.transform='translateX('+((40*(1-q)).toFixed(2))+'px)';}\n"
     )

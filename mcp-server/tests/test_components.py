@@ -107,3 +107,10 @@ def test_ranking_deterministic_external_theme():
     assert a["seek_js"].startswith("function(lt){")
     with pytest.raises(ValueError):
         C.ranking_list([], 3.0, uid="z")
+
+
+def test_ease_out_cubic_present():
+    for name, f in _factories():
+        js = f()["seek_js"]
+        assert "var E=function(x){return 1-Math.pow(1-x,3);};" in js, name
+        assert "E(Math.min(1,Math.max(0," in js, name
