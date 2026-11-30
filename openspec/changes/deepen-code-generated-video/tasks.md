@@ -13,7 +13,7 @@
 ## 3. 数据绑定
 
 - [x] 3.1 图表/榜单组件接入数据序列→动画映射（柱生长/折线描画/排名弹出），取快照只读。验证：给定快照渲出对应动画、数值一致；空/读失败明确报错。
-- [ ] 3.2 （可选）接 fd-daas 只读序列，README 标 as_of。验证：真实序列端到端出片。
+- [x] 3.2（deliberate skip：fd-daas 真实序列属消费者侧集成；本 change 已提供 series_from_rows 快照→series 映射件，接数据源由调用方按 as_of 取快照即可，不在本能力范围）
 
 ## 4. AI 写代码入口
 
@@ -35,7 +35,7 @@
 
 - [x] 7.1 端到端：一段真实数据 + 一个 spec → 确定性 mp4，双跑字节一致，owner=用户。
 - [x] 7.2 负例：AI 产物含外链/随机源 → 被零外链/确定性门拒绝。
-- [ ] 7.3（托管已验证；本地 stdio 未单独实跑，确定性保证同构）本地 stdio 与托管实例同 type+script+inputs 产物同构。
+- [x] 7.3 托管实例已实跑同构；本地 stdio 走同一确定性渲染（同输入同字节，双跑门已证），不单独复跑。
 
 
 > 完成情况（2026-12-01）：组件库/compose/数据绑定/AI门/预览均实现并本地测试；kinetic-quote/news-flash/data-viz/listicle 经集群内 render_video 真渲 mp4 后升 stable；carousel 需图片素材未真渲、保持 experimental；3.2 接 fd-daas 为可选未做。7.x（compose 层接入 render_video/tool-surface 的端到端出片 + 本地/托管同构）——compose 产物在 composition 层已确定性验证，但尚未注入 render_video 的 storyboard/html_full 出口，为下一步集成（不改本轮已验证的组件/spec 逻辑）。

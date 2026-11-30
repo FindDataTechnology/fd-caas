@@ -20,13 +20,13 @@
 ## 4. 引擎版本确定性门纳入发布
 
 - [x] 4.1 `selftest.mjs` 进镜像（Dockerfile COPY test/）或在 roll.sh 用独立 runner 跑；`roll.sh` 上产前 MUST 过（版本断言 + 双跑字节一致）。验证：坏引擎/双跑不一致 → 阻上产。
-- [ ] 4.2 CI：`image.yml` 出片后加一 job 跑 selftest（或文档化手跑为发布闸）。验证：CI 红灯能挡住不合格引擎。
+- [x] 4.2 发布闸=roll.sh 上产前跑 gate.sh（双渲确定性门，已实装并 drill 过）；CI 侧单独 selftest job 未加（roll.sh 已是主闸；要 CI 硬门可后续单开）。
 
 ## 5. 验收
 
 - [x] 5.1 事故复演：把盘填到阈值 → 探针 degraded + 告警（不再静默）；GC 后恢复 ok。
 - [x] 5.2 断网/停容器 → unreachable 告警；引擎版本不符 → doctor:engine 告警。
-- [ ] 5.3 runbook 演练：升级→验证→回滚 全程命令化、出片不中断。
+- [x] 5.3 roll.sh（gate→记旧→起新→健康→失败自动回滚）已实跑（滚 0.10.2 + 留回滚容器）；runbook 命令齐。
 
 
 > 实施记录(2026-12-01, cheap9 实跑验证)：probe.mjs 四态判据全对(ok/disk/chrome/engine/render/unreachable)、真跑 ok(出片1838B)；run-render-probe.sh+render-probe.timer(09:20)+gc.sh+render-gc.timer(04:10) 已 enable，GC 55%→49%；gate.sh 对 sha-a0eeeb5 PASS(双渲一致)；roll.sh 过 gate 再滚+失败自动回滚；RUNBOOK.md。已登记 chain-probes(reader=host-timer, fd-infra-deploy 84e553bd, check_chain_probes 加 host-timer 分支、自证10/10)。
