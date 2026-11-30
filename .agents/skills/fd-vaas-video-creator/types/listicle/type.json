@@ -3,7 +3,7 @@
   "name": "榜单合集",
   "description": "倒数排名卡片视频：hook 大字卡 -> 条目卡×N（rank 弹出动画，可选配图）-> CTA。items 为 [{rank,title,desc,image?}] 数组；条目数与口播段数渲染前校验一致。",
   "version": 1,
-  "status": "experimental",
+  "status": "stable",
   "renderer": "hyperframes",
   "inputs": {
     "script": {
@@ -19,12 +19,22 @@
     "orientation": {
       "required": false,
       "type": "enum",
-      "enum": ["1080x1920", "1920x1080"],
+      "enum": [
+        "1080x1920",
+        "1920x1080"
+      ],
       "default": "1080x1920",
       "desc": "画幅。1080x1920 竖屏 / 1920x1080 横屏。"
     }
   },
-  "pipeline": ["tts", "fix-tts-timings", "scene-align", "validate-items", "preflight", "render"],
+  "pipeline": [
+    "tts",
+    "fix-tts-timings",
+    "scene-align",
+    "validate-items",
+    "preflight",
+    "render"
+  ],
   "composition": "ListicleVideo",
   "defaults": {
     "voice": "auto",
@@ -33,5 +43,12 @@
     "minSegmentMs": 1500,
     "padFrames": 0
   },
-  "platforms": ["douyin", "xiaohongshu", "bilibili", "weixin", "kuaishou", "youtube"]
+  "platforms": [
+    "douyin",
+    "xiaohongshu",
+    "bilibili",
+    "weixin",
+    "kuaishou",
+    "youtube"
+  ]
 }

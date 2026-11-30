@@ -3,7 +3,7 @@
   "name": "热点速报",
   "description": "固定结构卡片视频：标题卡 -> 要点卡×N -> CTA。meta.json 提供 headline/points/source；要点数与口播段数渲染前校验一致。",
   "version": 1,
-  "status": "experimental",
+  "status": "stable",
   "renderer": "hyperframes",
   "inputs": {
     "script": {
@@ -19,12 +19,22 @@
     "orientation": {
       "required": false,
       "type": "enum",
-      "enum": ["1080x1920", "1920x1080"],
+      "enum": [
+        "1080x1920",
+        "1920x1080"
+      ],
       "default": "1080x1920",
       "desc": "画幅。1080x1920 竖屏 / 1920x1080 横屏。"
     }
   },
-  "pipeline": ["tts", "fix-tts-timings", "scene-align", "validate-structure", "preflight", "render"],
+  "pipeline": [
+    "tts",
+    "fix-tts-timings",
+    "scene-align",
+    "validate-structure",
+    "preflight",
+    "render"
+  ],
   "composition": "NewsFlashVideo",
   "defaults": {
     "voice": "auto",
@@ -33,5 +43,12 @@
     "minSegmentMs": 1500,
     "padFrames": 0
   },
-  "platforms": ["douyin", "xiaohongshu", "bilibili", "weixin", "kuaishou", "youtube"]
+  "platforms": [
+    "douyin",
+    "xiaohongshu",
+    "bilibili",
+    "weixin",
+    "kuaishou",
+    "youtube"
+  ]
 }

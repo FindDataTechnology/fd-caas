@@ -63,3 +63,15 @@ def test_example_passes_structure_gate(tid, script_f, inputs_f, key):
 def test_all_five_types_registered():
     for tid, *_ in CASES:
         assert tid in BUILDER_REGISTRY, tid
+
+
+def test_structure_negative_raises():
+    """结构数不符 MUST 在渲染前报错（negative proof）。"""
+    tdir = TYPES_DIR / "listicle"
+    script = (tdir / "example" / "script-short.txt").read_text(encoding="utf-8")
+    # short 脚本只有 1 个条目段；给 2 条 → 结构不符 → validate_inputs 抛
+    inputs = {"items": [{"rank": 2, "title": "A", "desc": "x"},
+                        {"rank": 1, "title": "B", "desc": "y"}]}
+    builder = BUILDER_REGISTRY["listicle"]
+    with pytest.raises(ValueError):
+        builder.validate_inputs(inputs, skeleton_segments(split_script(script)))

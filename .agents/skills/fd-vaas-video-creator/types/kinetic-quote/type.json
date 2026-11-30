@@ -3,7 +3,7 @@
   "name": "金句文字动画",
   "description": "纯文字动态排版：逐句 spring 弹入、逐字（字幕时间戳）高亮、关键词恒放大变色。无图片。关键词支持 `**词**` 显式标记，否则取段内最长中文词。",
   "version": 1,
-  "status": "experimental",
+  "status": "stable",
   "renderer": "hyperframes",
   "inputs": {
     "script": {
@@ -14,12 +14,22 @@
     "orientation": {
       "required": false,
       "type": "enum",
-      "enum": ["1080x1920", "1920x1080"],
+      "enum": [
+        "1080x1920",
+        "1920x1080"
+      ],
       "default": "1080x1920",
       "desc": "画幅。1080x1920 竖屏 / 1920x1080 横屏。"
     }
   },
-  "pipeline": ["tts", "fix-tts-timings", "scene-align", "extract-keywords", "preflight", "render"],
+  "pipeline": [
+    "tts",
+    "fix-tts-timings",
+    "scene-align",
+    "extract-keywords",
+    "preflight",
+    "render"
+  ],
   "composition": "KineticQuoteVideo",
   "defaults": {
     "voice": "auto",
@@ -29,5 +39,12 @@
     "padFrames": 0,
     "minKeywordLen": 2
   },
-  "platforms": ["douyin", "xiaohongshu", "bilibili", "weixin", "kuaishou", "youtube"]
+  "platforms": [
+    "douyin",
+    "xiaohongshu",
+    "bilibili",
+    "weixin",
+    "kuaishou",
+    "youtube"
+  ]
 }
