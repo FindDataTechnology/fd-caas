@@ -15,6 +15,16 @@ import pytest
 from mcp_server.generators.video import resolve_first_frame
 
 
+@pytest.fixture(autouse=True)
+def _isolated_db(tmp_path, monkeypatch):
+    """本文件有用例直接调 `mcp_server.db` 默认 DB_PATH（VAAS_ROOT/data/vaas.db）；
+    CI 检出无该目录会让 sqlite 'unable to open database file'。重定向到 tmp 并建表，
+    让这些用例不依赖本地 data/ 目录。"""
+    from mcp_server.db import database
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "vaas.db")
+    database.ensure_db_exists()
+
+
 def _png(rgb=(0, 0, 255), size=8) -> bytes:
     raw = b"".join(b"\x00" + bytes(rgb) * size for _ in range(size))
 
