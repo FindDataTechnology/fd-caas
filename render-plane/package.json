@@ -12,6 +12,6 @@
     "test": "node test/selftest.mjs"
   },
   "dependencies": {
-    "hyperframes": "0.9.26"
+    "hyperframes": "0.10.2"
   }
 }

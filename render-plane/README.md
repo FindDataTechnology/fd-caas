@@ -152,6 +152,6 @@ python3 -c "import sys;r=sys.argv[1];print(len(r)+1+10+45)" /your/tmp/root
 
 ## 已知前提
 
-- 引擎钉版 `hyperframes@0.9.26`（package.json + lockfile）；升级须过双跑确定性门禁
+- 引擎钉版 `hyperframes@0.10.2`（package.json + lockfile）；升级须过双跑确定性门禁
 - 复用镜像内 chromium/ffmpeg（`HYPERFRAMES_BROWSER_PATH` 等），不下载浏览器
 - 遥测/自动安装/更新检查全部关闭（离线）

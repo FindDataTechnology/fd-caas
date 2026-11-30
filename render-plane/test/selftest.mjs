@@ -180,8 +180,8 @@ async function main() {
 
     check('healthz.ok 为 true', planeA.healthz.ok === true);
     check(
-      'healthz.engine 为 hyperframes@0.9.26',
-      planeA.healthz.engine === 'hyperframes@0.9.26',
+      'healthz.engine 为 hyperframes@0.10.2',
+      planeA.healthz.engine === 'hyperframes@0.10.2',
       planeA.healthz.engine,
     );
     check('healthz.chrome 已解析', typeof planeA.healthz.chrome === 'string' && planeA.healthz.chrome.length > 0, planeA.healthz.chrome);
@@ -202,7 +202,7 @@ async function main() {
     const ver = await (await fetch(`http://127.0.0.1:${portA}/v1/version`)).json();
     console.log('\n=== /v1/version ===');
     console.log(JSON.stringify(ver, null, 2));
-    check('/v1/version 回报钉版引擎', ver.hyperframes === '0.9.26' && ver.engine === 'hyperframes@0.9.26', ver.engine);
+    check('/v1/version 回报钉版引擎', ver.hyperframes === '0.10.2' && ver.engine === 'hyperframes@0.10.2', ver.engine);
 
     // ── 素材入库 ────────────────────────────────────────────────────────
     const pngSha = sha256(PNG_1X1);
@@ -257,7 +257,7 @@ async function main() {
     const isMp4 = r1.buf.length > 12 && r1.buf.subarray(4, 8).toString('latin1') === 'ftyp';
     check('渲染返回 200', r1.status === 200, String(r1.status));
     check('响应体是 MP4（ftyp box）', isMp4, `${r1.buf.length} bytes`);
-    check('X-Engine = hyperframes@0.9.26', r1.headers['x-engine'] === 'hyperframes@0.9.26', r1.headers['x-engine']);
+    check('X-Engine = hyperframes@0.10.2', r1.headers['x-engine'] === 'hyperframes@0.10.2', r1.headers['x-engine']);
     check('X-Job-Id 回显', r1.headers['x-job-id'] === baseJob.job_id, r1.headers['x-job-id']);
     check('X-Render-Ms 为数字', /^\d+$/.test(r1.headers['x-render-ms'] || ''), r1.headers['x-render-ms']);
     let warningsOk = false;

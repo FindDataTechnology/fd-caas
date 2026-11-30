@@ -2,7 +2,7 @@
 #
 # 独立平面：只做 composition -> MP4。不含 VAAS 业务代码，不碰账本。
 # 隔离：部署时接 internal-only 网络（无外网）；作业进程 env 白名单由 server.mjs 保证。
-# 引擎：hyperframes 0.9.26（钉死，见 package.json），复用系统 chromium/ffmpeg。
+# 引擎：hyperframes 0.10.2（钉死，见 package.json），复用系统 chromium/ffmpeg。
 
 FROM node:22-bookworm-slim
 
