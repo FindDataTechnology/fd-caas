@@ -1,0 +1,19 @@
+# lemo 代码片渲染 lane 镜像（change lemo-code-film-lane）。
+# 手动触发（workflow_dispatch）——镜像较大（chromium+python+lemo），不随 push 自动构建。
+name: lemo-lane
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vaas-lemo-lane:
+    uses: FindDataTechnology/fd-ci/.github/workflows/image-build.yml@main
+    secrets: inherit
+    with:
+      image: vaas-lemo-lane
+      namespace: yizuo
+      context: lemo-lane
+      dockerfile: lemo-lane/Dockerfile
