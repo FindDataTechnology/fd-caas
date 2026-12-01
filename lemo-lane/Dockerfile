@@ -1,22 +1,25 @@
 # lemo 代码片渲染 lane（change lemo-code-film-lane）
 #
 # 独立于 HyperFrames 的第二条「代码做片」lane：跑 lemo-opuscar 的 build.sh
-# （HTML/canvas 逐帧 → mp4，无视频模型）。复用现有 render-plane 底座
-# （node22 + system chromium + ffmpeg + CJK 字体），只补 python3+git+pip。
+# （HTML/canvas 逐帧 → mp4，无视频模型）。
+# 底座与 render-plane 一致（node22 + system chromium + ffmpeg + CJK 字体），
+# 这里用**公开** node:22 底座重建（CI builder 拉私有 ccr 基座会 auth 失败），再补 python/git。
 #
 # 不含 VAAS 业务代码、不碰账本、不改生成面。v1 只吃 2D 非 GPU 风格。
-FROM ccr.ccs.tencentyun.com/yizuo/vaas-render-plane:sha-a0eeeb5
+FROM node:22-bookworm-slim
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
 
-# 国内镜像换源 + 仅补 python/git（chromium/ffmpeg/字体底座已有）
+# 国内镜像换源 + 渲染底座（chromium/ffmpeg/CJK 字体）+ python/git
 RUN set -eux; \
     for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
       [ -f "$f" ] && sed -i 's|http://deb.debian.org|http://mirrors.ustc.edu.cn|g; s|http://security.debian.org|http://mirrors.ustc.edu.cn|g' "$f" || true; \
     done; \
     apt-get update; \
-    apt-get install -y --no-install-recommends python3 python3-venv python3-pip git ca-certificates curl; \
+    apt-get install -y --no-install-recommends \
+      chromium ffmpeg fonts-noto-cjk unzip ca-certificates curl \
+      python3 python3-venv python3-pip git; \
     rm -rf /var/lib/apt/lists/*
 
 # 钉 lemo commit 保证风格可复现（升级时改 LEMO_REF）
@@ -32,9 +35,10 @@ ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     HYPERFRAMES_BROWSER_PATH=/usr/bin/chromium \
     HYPERFRAMES_FFMPEG_PATH=/usr/bin/ffmpeg \
     LEMO_FETCH=1 \
-    PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+    PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
+    NPM_CONFIG_REGISTRY=https://registry.npmmirror.com
 
-# 构建期预建 repo 内 venv（build.sh 用 .venv/bin/python）与 node 依赖，运行期尽量离线
+# 构建期预建 venv（build.sh 用 .venv/bin/python）+ node 依赖；运行期尽量离线
 RUN python3 -m venv .venv \
  && .venv/bin/pip install -q --upgrade pip \
  && .venv/bin/pip install -q numpy scipy soundfile soxr pillow requests
