@@ -31,7 +31,7 @@ await page.waitForFunction('window.READY===true && typeof window.DUR==="number"'
 const dur = await page.evaluate(() => window.DUR);
 const end = Math.min(START + SECS, dur);
 const n = Math.max(0, Math.round((end - START) * FPS));
-const outdir = `/tmp/frames-${START}`;
+const outdir = `${process.env.SEGDIR || "/tmp"}/frames-${START}`;
 fs.rmSync(outdir, { recursive: true, force: true }); fs.mkdirSync(outdir, { recursive: true });
 console.log(`SEG start=${START} end=${end} dur=${dur} fps=${FPS} frames=${n}`);
 for (let i = 0; i < n; i++) {
@@ -40,6 +40,6 @@ for (let i = 0; i < n; i++) {
   if (i % 50 === 0) console.log("frame", i, "/", n);
 }
 await browser.close(); srv.close();
-const out = `/tmp/seg-${String(START).padStart(4,"0")}.mp4`;
+const out = `${process.env.SEGDIR || "/tmp"}/seg-${String(START).padStart(4,"0")}.mp4`;
 execFileSync(process.env.FFMPEG || "ffmpeg", ["-y","-framerate",String(FPS),"-i",`${outdir}/f_%05d.jpg`,"-c:v","libx264","-pix_fmt","yuv420p","-movflags","+faststart",out],{stdio:"inherit"});
 console.log("SEG_OK", out);

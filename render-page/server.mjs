@@ -19,9 +19,9 @@ const PORT = Number(process.env.RENDER_PAGE_PORT || 8098);
 function readDur(root, style) {
   try { return JSON.parse(fs.readFileSync(path.join(root, "styles", style, "demo", "events.json"), "utf8")).dur; } catch { return null; }
 }
-function runWorker(root, style, fps, start, secs) {
+function runWorker(root, style, fps, start, secs, segdir) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env, LEMO_ROOT: root, FPS: String(fps), START: String(start), SECS: String(secs) };
+    const env = { ...process.env, LEMO_ROOT: root, FPS: String(fps), START: String(start), SECS: String(secs), SEGDIR: segdir };
     execFile(process.execPath, [WORKER, style], { env, maxBuffer: 1 << 24 }, (e) => e ? reject(e) : resolve());
   });
 }
@@ -33,22 +33,24 @@ async function render(req) {
   const workers = Math.max(1, Math.min(8, Number(req.workers || 4)));
   const dur = Number(req.dur || readDur(root, style) || 111);
   const out = req.out || `/tmp/render-page-${style}.mp4`;
+  const segdir = `/tmp/rp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  fs.mkdirSync(segdir, { recursive: true });
   // split into equal time ranges
   const seg = dur / workers;
   const jobs = [];
   for (let w = 0; w < workers; w++) {
     const start = +(w * seg).toFixed(3);
     const secs = +(Math.min(seg, dur - start)).toFixed(3);
-    if (secs > 0) jobs.push(runWorker(root, style, fps, start, secs));
+    if (secs > 0) jobs.push(runWorker(root, style, fps, start, secs, segdir));
   }
   await Promise.all(jobs);
-  // concat in order
-  const segs = fs.readdirSync("/tmp").filter((f) => /^seg-\d+\.mp4$/.test(f)).sort();
-  const list = "/tmp/render-page-concat.txt";
-  fs.writeFileSync(list, segs.map((s) => `file /tmp/${s}`).join("\n") + "\n");
+  // concat in order (only this request's segments)
+  const segs = fs.readdirSync(segdir).filter((f) => /^seg-\d+\.mp4$/.test(f)).sort();
+  const list = `${segdir}/concat.txt`;
+  fs.writeFileSync(list, segs.map((s) => `file ${segdir}/${s}`).join("\n") + "\n");
   execFileSync(process.env.FFMPEG || "ffmpeg", ["-y","-v","error","-f","concat","-safe","0","-i",list,"-c","copy",out],{stdio:"inherit"});
   const bytes = fs.statSync(out).size;
-  segs.forEach((s) => { try { fs.rmSync(path.join("/tmp", s)); } catch {} });
+  try { fs.rmSync(segdir, { recursive: true, force: true }); } catch {}
   return { ok: true, out, bytes, dur, fps, workers };
 }
 
