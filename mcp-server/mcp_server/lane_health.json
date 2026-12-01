@@ -1,6 +1,6 @@
 {
   "kind": "lane-health",
-  "updated": "2026-11-22",
+  "updated": "2026-12-01",
   "note": "机读车道健康台账（deliver-hosted-surface W3；spec ciyuan-lane-providers「车道缺陷记录与规避」+ generation-registry「方式可发现性」）。health ∈ active|degraded|down。发现面（models_voices / registry_list_generators）注入此表；down 车道的工具调用按 lane_down 分类拒绝（C1 错误分类层）。字段：reason_class ∈ upstream_blocked|unconfigured|upstream_degraded|none；last_verified=实调证据日期。销账必须附实调 E2E 证据（探针或真产物），不许只翻状态。",
   "lanes": {
     "voice.ciyuan": {
@@ -36,8 +36,8 @@
     "image.grok": {
       "health": "active",
       "reason_class": "none",
-      "reason": "**2026-11-22T14:20Z 复验恢复（三条探针全绿）**：上游临时故障（acct 57 `grok upstream temporary error`，12:19Z 起）已自愈。实调证据：`probe_image_lane` generations 200 / 618,855 B / 10.8s；`probe_image_lane --edits` 409,489 B / `echo_check=different` / 13.4s；`probe_video_lane` 首帧对照——带首帧产物首帧 RGB(7,8,242) 距源图 (0,0,255) 极小，无首帧对照 (203,140,138) 差得远，首帧仍被采用。 ｜ 历史：**2026-11-22T12:19Z 上游临时故障**：sub2api acct 57 被标记 `grok upstream temporary error`，`/v1/images/generations` 与视频同受影响，直连实测 HTTP 503。这是**外力**（上游站点侧），不是本仓代码或配置问题；台账此前写 active 是因为 11-22 早",
-      "last_verified": "2026-11-22"
+      "reason": "**2026-12-01 复验（真产物）**：经剧创全链实调——`POST pipeline/generate` 出真实图（asset fda63304/a6eabf44，1024×1024 PNG 各 ~1.45MB）；`POST pipeline/video route=i2v` 出真实图生视频（asset c4c3c226，960×960 h264+aac，4.04s，5.0MB）。证据文件落 fd-official-web/public/domain-demo/video-creation/{shot0.png,shot1.png,clip-i2v.mp4}。 ｜ **2026-11-22T14:20Z 复验恢复（三条探针全绿）**：上游临时故障（acct 57 `grok upstream temporary error`，12:19Z 起）已自愈。实调证据：`probe_image_lane` generations 200 / 618,855 B / 10.8s；`probe_image_lane --edits` 409,489 B / `echo_check=different` / 13.4s；`probe_video_lane` 首帧对照——带首帧产物首帧 RGB(7,8,242) 距源图 (0,0,255) 极小，无首帧对照 (203,140,138) 差得远，首帧仍被采用。 ｜ 历史：**2026-11-22T12:19Z 上游临时故障**：sub2api acct 57 被标记 `grok upstream temporary error`，`/v1/images/generations` 与视频同受影响，直连实测 HTTP 503。这是**外力**（上游站点侧），不是本仓代码或配置问题；台账此前写 active 是因为 11-22 早",
+      "last_verified": "2026-12-01"
     },
     "video.ciyuan": {
       "health": "down",
@@ -54,8 +54,8 @@
     "video.grok": {
       "health": "active",
       "reason_class": "none",
-      "reason": "**2026-11-22T14:20Z 复验恢复（三条探针全绿）**：上游临时故障（acct 57 `grok upstream temporary error`，12:19Z 起）已自愈。实调证据：`probe_image_lane` generations 200 / 618,855 B / 10.8s；`probe_image_lane --edits` 409,489 B / `echo_check=different` / 13.4s；`probe_video_lane` 首帧对照——带首帧产物首帧 RGB(7,8,242) 距源图 (0,0,255) 极小，无首帧对照 (203,140,138) 差得远，首帧仍被采用。 ｜ 历史：**2026-11-22T12:19Z 上游临时故障**：sub2api acct 57 被标记 `grok upstream temporary error`，`/v1/images/generations` 与视频同受影响，直连实测 HTTP 503。这是**外力**（上游站点侧），不是本仓代码或配置问题；台账此前写 active 是因为 11-22 早",
-      "last_verified": "2026-11-22",
+      "reason": "**2026-12-01 复验（真产物）**：经剧创全链实调——`POST pipeline/generate` 出真实图（asset fda63304/a6eabf44，1024×1024 PNG 各 ~1.45MB）；`POST pipeline/video route=i2v` 出真实图生视频（asset c4c3c226，960×960 h264+aac，4.04s，5.0MB）。证据文件落 fd-official-web/public/domain-demo/video-creation/{shot0.png,shot1.png,clip-i2v.mp4}。 ｜ **2026-11-22T14:20Z 复验恢复（三条探针全绿）**：上游临时故障（acct 57 `grok upstream temporary error`，12:19Z 起）已自愈。实调证据：`probe_image_lane` generations 200 / 618,855 B / 10.8s；`probe_image_lane --edits` 409,489 B / `echo_check=different` / 13.4s；`probe_video_lane` 首帧对照——带首帧产物首帧 RGB(7,8,242) 距源图 (0,0,255) 极小，无首帧对照 (203,140,138) 差得远，首帧仍被采用。 ｜ 历史：**2026-11-22T12:19Z 上游临时故障**：sub2api acct 57 被标记 `grok upstream temporary error`，`/v1/images/generations` 与视频同受影响，直连实测 HTTP 503。这是**外力**（上游站点侧），不是本仓代码或配置问题；台账此前写 active 是因为 11-22 早",
+      "last_verified": "2026-12-01",
       "first_frame": {
         "supported": true,
         "forms_verified": [
