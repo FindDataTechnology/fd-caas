@@ -23,6 +23,7 @@ const TOKEN = process.env.RENDER_PAGE_TOKEN || "";
 const ROOT_BASE = path.resolve(process.env.RENDER_PAGE_ROOT_BASE || process.env.LEMO_ROOT || "/tmp/lemo");
 const OUT_DIR = path.resolve(process.env.RENDER_PAGE_OUT_DIR || "/tmp");
 const STYLE_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_BODY_BYTES = Math.max(1, Number(process.env.RENDER_PAGE_MAX_BODY_BYTES || 1024 * 1024));
 
 // An explicit out is owned by one request at a time; default outs are unique.
 const inFlightOut = new Map();
@@ -32,19 +33,37 @@ function badRequest(message) {
   return Object.assign(new Error(message), { status: 400 });
 }
 
+function realDir(p) {
+  try { return fs.realpathSync(p); } catch { return null; }
+}
+
+function inside(base, p) {
+  return p === base || p.startsWith(base + path.sep);
+}
+
 // Resolve caller-controlled paths inside their allowed roots; reject escapes
-// (absolute outside, `..`, non-whitelisted style) instead of using them raw.
+// (absolute outside, `..`, symlink escapes, non-whitelisted style).
 export function resolvePaths(req) {
   const style = String(req.style || "whiteboard");
   if (!STYLE_RE.test(style)) throw badRequest(`invalid style: ${style}`);
-  const root = path.resolve(ROOT_BASE, req.root || ROOT_BASE);
-  if (root !== ROOT_BASE && !root.startsWith(ROOT_BASE + path.sep)) {
+
+  const rootBase = realDir(ROOT_BASE);
+  if (!rootBase) throw badRequest(`root base missing: ${ROOT_BASE}`);
+  const rootLex = path.resolve(ROOT_BASE, req.root || ROOT_BASE);
+  const root = realDir(rootLex);
+  if (!root || !inside(rootBase, root)) {
     throw badRequest(`root escapes allowed base: ${req.root}`);
   }
-  const outRaw = req.out || `render-page-${style}-${randomUUID()}.mp4`;
-  const out = path.resolve(OUT_DIR, outRaw);
-  if (out !== OUT_DIR && !out.startsWith(OUT_DIR + path.sep)) {
-    throw badRequest(`out escapes allowed dir: ${req.out}`);
+
+  const outBase = realDir(OUT_DIR);
+  if (!outBase) throw badRequest(`out dir missing: ${OUT_DIR}`);
+  const out = path.resolve(OUT_DIR, req.out || `render-page-${style}-${randomUUID()}.mp4`);
+  if (!inside(OUT_DIR, out)) throw badRequest(`out escapes allowed dir: ${req.out}`);
+  // 文件本身可能是符号链接：父目录与（若存在）目标都要落在真实 OUT_DIR 内。
+  const parent = realDir(path.dirname(out));
+  const target = fs.existsSync(out) ? realDir(out) : parent;
+  if (!parent || !inside(outBase, parent) || !target || !inside(outBase, target)) {
+    throw badRequest(`out escapes allowed dir through symlink: ${req.out}`);
   }
   return { root, style, out };
 }
@@ -179,8 +198,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         res.writeHead(401, { "content-type": "application/json", "www-authenticate": "Bearer" });
         return res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
       }
-      let body = ""; req.on("data", (c) => (body += c));
+      let body = "";
+      let overflow = false;
+      req.on("data", (c) => {
+        if (overflow) return;
+        body += c;
+        if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
+          overflow = true;
+          res.writeHead(413, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: `body exceeds ${MAX_BODY_BYTES} bytes` }));
+          req.destroy();
+        }
+      });
       req.on("end", async () => {
+        if (overflow) return;
         let claim;
         try {
           const parsed = JSON.parse(body || "{}");
