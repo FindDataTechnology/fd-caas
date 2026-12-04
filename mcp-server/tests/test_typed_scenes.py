@@ -120,7 +120,7 @@ def fake_render_pipeline(monkeypatch):
         renderer.submits.append(rec)
         _fake_submit.last = rec
         return b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64, \
-               {"x-engine": "hyperframes@0.9.26"}
+               {"X-Engine": "hyperframes@0.10.2"}
 
     monkeypatch.setattr(render_client, "submit_render", _fake_submit)
     return renderer
@@ -520,6 +520,7 @@ class TestRenderVideoTypedMode:
         # 账本：metadata.typed 带 segments 对齐表与计费口径
         asset = get_asset_by_slug("nf-full")
         assert asset and asset["type"] == "video"
+        assert asset["metadata"]["engine"] == "hyperframes@0.10.2"
         typed = asset["metadata"]["typed"]
         assert typed["type"] == "news-flash"
         assert typed["renderer"] in ("html", "hyperframes")
@@ -552,6 +553,21 @@ class TestRenderVideoTypedMode:
             voice_path=str(other))
         assert third["slug"] != first["slug"]
         assert "idempotent_replay" not in third
+
+    def test_typed_plan_format_replay(self, hermetic_fs, fake_render_pipeline,
+                                      voice_wav):
+        """同 type 计划不同 format：新键、新文件、format 字段正确。"""
+        first = render_mod.render_video(
+            type="news-flash", script=SCRIPT, inputs={"meta": META},
+            voice_path=voice_wav, format="webm")
+        second = render_mod.render_video(
+            type="news-flash", script=SCRIPT, inputs={"meta": META},
+            voice_path=voice_wav, format="mp4")
+        assert first["file_path"].endswith(".webm")
+        assert second["file_path"].endswith(".mp4")
+        assert second["format"] == "mp4"
+        assert first["file_path"] != second["file_path"]
+        assert "idempotent_replay" not in second
 
     def test_explicit_slug_wins_over_plan_hash(self, hermetic_fs,
                                                fake_render_pipeline, voice_wav):

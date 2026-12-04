@@ -106,7 +106,7 @@ def fake_render_pipeline(monkeypatch):
         renderer.submits.append(rec)
         _fake_submit.last = rec
         return b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64, \
-               {"x-engine": "hyperframes@0.9.26"}
+               {"X-Engine": "hyperframes@0.10.2"}
 
     monkeypatch.setattr(render_client, "submit_render", _fake_submit)
     return renderer
@@ -159,6 +159,13 @@ class TestStoryboardParsing:
         assert (out_dir / "sb-keep.mp4").exists()
         assert not (out_dir / "frames").exists()
 
+    def test_engine_metadata_reads_X_Engine_header(self, hermetic_fs, fake_render_pipeline):
+        """渲染面发 `X-Engine`（大写）：meta 必须读到真实版本，不回落常量。"""
+        render_mod.compose_storyboard(SB, slug="sb-engine", format="mp4")
+        asset = get_asset_by_slug("sb-engine")
+        assert asset["metadata"]["engine"] == "hyperframes@0.10.2"
+        assert asset["metadata"]["generator"] == "hyperframes@0.10.2"
+
     def test_kenburns_missing_image_named_in_error(self, hermetic_fs, fake_render_pipeline):
         """kenburns 图片缺失 → 报错点名具体文件（assets_validate_paths 逻辑折入）。"""
         sb = {"scenes": [{"kind": "kenburns", "duration_s": 2,
@@ -177,11 +184,22 @@ class TestStoryboardParsing:
 
 class TestDeterministicSlug:
     def test_slug_derivation_is_plan_hash(self, hermetic_fs, fake_render_pipeline):
-        """未给 slug 时 = compose-<sha256(plan)[:12]>，同计划同键。"""
-        plan = json.dumps(SB, ensure_ascii=False, sort_keys=True)
+        """未给 slug 时 = compose-<sha256(plan+format)[:12]>，同计划同键。"""
+        plan = json.dumps({"storyboard": SB, "bgm": None, "format": "mp4"},
+                          ensure_ascii=False, sort_keys=True)
         expected = f"compose-{hashlib.sha256(plan.encode()).hexdigest()[:12]}"
         result = render_mod.compose_storyboard(SB, format="mp4")
         assert result["slug"] == expected
+
+    def test_replay_format_change(self, hermetic_fs, fake_render_pipeline):
+        """同 storyboard 不同 format = 不同重放键：各自成片、file_path 不同。"""
+        first = render_mod.compose_storyboard(SB, format="webm")
+        second = render_mod.compose_storyboard(SB, format="mp4")
+        assert first["file_path"].endswith(".webm")
+        assert second["file_path"].endswith(".mp4")
+        assert second["format"] == "mp4"
+        assert first["file_path"] != second["file_path"]
+        assert "idempotent_replay" not in second
 
     def test_same_plan_replays_idempotent(self, hermetic_fs, fake_render_pipeline):
         """计划级重放：同 storyboard 第二次调用 → idempotent_replay，不重渲染。"""
