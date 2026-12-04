@@ -6,13 +6,15 @@ Video detail tables (videos/tts_records/renders/tags/history) plus the
 generic asset layer (assets/variants/distribution).
 """
 
+import os
 import sqlite3
 from pathlib import Path
 from typing import Optional
 
-# Database file location (VAAS project root / data)
+# Database file location (VAAS project root / data); VAAS_DB_PATH overrides for
+# isolated test/tooling runs.
 VAAS_ROOT = Path(__file__).parent.parent.parent.parent
-DB_PATH = VAAS_ROOT / "data" / "vaas.db"
+DB_PATH = Path(os.environ.get("VAAS_DB_PATH") or VAAS_ROOT / "data" / "vaas.db")
 
 
 def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:

@@ -24,6 +24,7 @@ close-marketing-funnel E 组。这条桥只解决一件事：让「哪篇稿、�
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -31,7 +32,7 @@ from pathlib import Path
 VAAS_ROOT = Path(__file__).resolve().parents[1]
 # 真库是 data/ 下那个（代码默认 DB_PATH）；根目录的 vaas.db 是更早的迁移残留，
 # 2026-11-19 实测：根部的 15 assets/0 投递，data 的 20 assets/18 投递。
-DB_PATH = VAAS_ROOT / "data" / "vaas.db"
+DB_PATH = Path(os.environ.get("VAAS_DB_PATH") or VAAS_ROOT / "data" / "vaas.db")
 
 
 def connect() -> sqlite3.Connection:
@@ -44,16 +45,22 @@ def asset_for_slug(conn, slug: str):
     return conn.execute("SELECT * FROM assets WHERE slug = ?", (slug,)).fetchone()
 
 
+def _idem_key(artifact_id: str, platform: str, recipient: str | None) -> str:
+    """幂等键 = artifact + 平台 + 收件方：同成品发不同平台/收件方各自留一行。"""
+    return f"{artifact_id}::{platform}::{recipient or ''}"
+
+
 def lookup(conn, artifact_id: str) -> list[sqlite3.Row]:
-    """按 artifact id 回查投递行（idem_key 就是 artifact id）。"""
+    """按 artifact id 回查投递行（新键为 artifact::platform::recipient，兼容旧纯 artifact）。"""
+    escaped = artifact_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return conn.execute(
         """SELECT d.id, d.platform, d.recipient, d.status, d.url,
                   d.ack_declared, d.ack_actual, d.downgraded, d.idem_key,
                   a.slug
              FROM distribution d JOIN assets a ON a.id = d.asset_id
-            WHERE d.idem_key = ?
+            WHERE d.idem_key = ? OR d.idem_key LIKE ? ESCAPE '\\'
             ORDER BY d.id""",
-        (artifact_id,),
+        (artifact_id, escaped + "::%"),
     ).fetchall()
 
 
@@ -67,24 +74,50 @@ def publish(*, artifact_id, slug, platform, confirmed_by, body, recipient, ack_a
         print("FAIL: --artifact-id 为空（它是幂等键，必须有）", file=sys.stderr)
         return 2
 
-    existing = lookup(conn, artifact_id)
+    idem_key = _idem_key(artifact_id, platform, recipient)
+    # 只有真实回执才配 uploaded/delivered；空正文且无回执记 failed。
+    has_receipt = bool((ack_actual or "").strip())
+    empty_body = not (body or "").strip()
+    existing = conn.execute(
+        """SELECT d.id, d.platform, d.recipient, d.status, d.idem_key
+             FROM distribution d JOIN assets a ON a.id = d.asset_id
+            WHERE d.idem_key = ?""",
+        (idem_key,),
+    ).fetchall()
     if existing:
-        # 幂等：同一 artifact 重复发布不产生第二行（5.5 判据）
-        print(f"IDEMPOTENT: artifact {artifact_id} 已有 {len(existing)} 条投递行，不重复写")
+        # 已有 pending/failed 行 + 本次带来真实回执 ⇒ 补记回执（不是重复投递）。
+        if has_receipt and existing[0]["status"] != "uploaded":
+            conn.execute(
+                "UPDATE distribution SET status='uploaded', ack_actual=?, error_message=NULL WHERE id=?",
+                (ack_actual, existing[0]["id"]),
+            )
+            print(f"RECEIPT: artifact {artifact_id} platform={platform} 记为 uploaded（ack_actual={ack_actual}）")
+            return 0
+        # 幂等只在同一 (artifact, platform, recipient) 内成立；换平台是另一条投递。
+        print(f"IDEMPOTENT: artifact {artifact_id} platform={platform} recipient={recipient or 'broadcast'} 已有投递行，不重复写")
         for r in existing:
             print(f"  {r['platform']} -> {r['recipient']} [{r['status']}]")
         return 0
+
+    if empty_body and not has_receipt:
+        status, error_message = "failed", "empty body"
+    elif has_receipt:
+        status, error_message = "uploaded", None
+    else:
+        status, error_message = "pending", None
 
     plan = {
         "asset": asset["slug"],
         "asset_stage": asset["stage"],
         "platform": platform,
         "recipient": recipient or "(platform broadcast)",
-        "idem_key": artifact_id,
-        "ack_declared": "delivered",
-        "ack_actual": ack_actual,
+        "idem_key": idem_key,
+        "status": status,
+        "ack_declared": None,
+        "ack_actual": ack_actual if has_receipt else None,
         "confirmed_by": confirmed_by,
         "body_len": len(body or ""),
+        "error_message": error_message,
     }
     if dry_run:
         print("DRY-RUN（不会发布）:")
@@ -124,22 +157,25 @@ def publish(*, artifact_id, slug, platform, confirmed_by, body, recipient, ack_a
     res = dbm.insert_distribution(
         asset["id"],
         platform,
-        status="uploaded",
+        status=status,
+        error_message=error_message,
         recipient=recipient,
-        ack_declared="delivered",
-        ack_actual=ack_actual,
-        idem_key=artifact_id,
+        ack_declared=None,
+        ack_actual=ack_actual if has_receipt else None,
+        idem_key=idem_key,
     )
     print(f"✓ 已记投递行 id={res}（asset={asset['slug']} platform={platform} "
-          f"recipient={recipient or 'broadcast'} idem_key={artifact_id}）")
+          f"recipient={recipient or 'broadcast'} status={status} idem_key={idem_key}）")
     print(f"  拍板人：{confirmed_by}")
     print("  注意：本桥只负责留痕与幂等；真正的平台上传仍走 publish_article/发布面。")
+    if status != "uploaded":
+        print("  未记 uploaded/delivered：尚未拿到真实回执。")
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--artifact-id", help="wire artifact id（同时是幂等键）")
+    ap.add_argument("--artifact-id", help="wire artifact id（幂等键 = artifact + platform + recipient）")
     ap.add_argument("--slug", help="VAAS asset slug")
     ap.add_argument("--platform", help="目标平台（如 zhihu / weixin）")
     ap.add_argument("--recipient", default=None, help="定向收件方（省略=平台广播）")
