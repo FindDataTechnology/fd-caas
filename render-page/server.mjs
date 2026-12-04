@@ -124,7 +124,7 @@ export function health() {
   const chrome = process.env.CHROME || "/usr/bin/chromium";
   const checks = { worker: fs.existsSync(WORKER), segdirWritable: false, ffmpeg: false, ffprobe: false, chromium: false };
   try { fs.accessSync("/tmp", fs.constants.W_OK); checks.segdirWritable = true; } catch {}
-  try { fs.accessSync(chrome, fs.constants.X_OK); checks.chromium = true; } catch {}
+  try { execFileSync(chrome, ["--version"], { stdio: "ignore" }); checks.chromium = true; } catch {}
   for (const bin of ["ffmpeg", "ffprobe"]) {
     try { execFileSync(process.env[bin.toUpperCase()] || bin, ["-version"], { stdio: "ignore" }); checks[bin] = true; } catch {}
   }

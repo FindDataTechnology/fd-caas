@@ -25,6 +25,15 @@ def _iso(days_ago: int) -> str:
     return (date.today() - timedelta(days=days_ago)).isoformat()
 
 
+@pytest.fixture(autouse=True)
+def _clear_ledger_cache():
+    """load_lane_health 是 lru_cache：临时台账不能在测试间泄漏到别的用例。"""
+    real = lh.load_lane_health  # 捕获未被打桩的 lru 包装（monkeypatch 恢复更晚）
+    real.cache_clear()
+    yield
+    real.cache_clear()
+
+
 def test_fresh_verdict_is_not_stale(monkeypatch):
     _with_ledger(monkeypatch, {"image.ciyuan": {"health": "down", "last_verified": _iso(1)}})
     view = lh.lane_health("image", "ciyuan")
@@ -153,7 +162,39 @@ def test_run_bridge_success_turns_stale_lane_active(monkeypatch, tmp_path):
     assert lh.lane_health("image", "ciyuan")["health"] == "active"
 
 
-def test_run_bridge_failure_records_fresh_down_and_stops_reprobing(monkeypatch, tmp_path):
+def test_run_bridge_transient_failure_keeps_stale_verdict_for_next_probe(monkeypatch, tmp_path):
+    """瞬时失败（5xx/超时）不是「仍然被封」的证据，不能刷成 fresh-down 锁 7 天。"""
+    import subprocess
+    from mcp_server.generators import runtime as rt
+    from mcp_server import credentials as creds
+    _isolated_ledger(monkeypatch, tmp_path, {
+        "image.ciyuan": {"health": "down", "reason_class": "upstream_blocked",
+                         "last_verified": _iso(59)}})
+
+    def boom(*a, **k):
+        raise subprocess.CalledProcessError(1, "bridgy.py", stderr="HTTP 502 upstream_error")
+    monkeypatch.setattr(rt.subprocess, "run", boom)
+    with pytest.raises(subprocess.CalledProcessError):
+        rt.run_bridge(["python", "bridgy.py", "image"],
+                      {"env": {}, "reverify_lane": ("image", "ciyuan")})
+
+    view = lh.lane_health("image", "ciyuan")
+    assert view["health"] == "down" and view["stale"] is True   # 旧判定原样保留
+    assert view["age_days"] == 59
+
+    # 下一轮仍会先重验，而不是直接硬拒。
+    monkeypatch.setenv("VAAS_HOSTED", "1")
+    monkeypatch.setattr(rt, "current_owner", lambda: "service")
+    monkeypatch.setattr(creds, "provider_peek", lambda kind: "ciyuan")
+    monkeypatch.setattr(rt, "resolve", lambda kind, provider_hint="volcengine": {
+        "source": "pool", "api_key": "k", "base_url": None, "model": None,
+        "voice": None, "provider": "ciyuan", "path": "vaas/pool/x/image"})
+    monkeypatch.setattr(rt, "subprocess_env", lambda resolved, kind: {})
+    assert rt.prepare("image", {"prompt": "x"})["reverify_lane"] == ("image", "ciyuan")
+
+
+def test_run_bridge_deterministic_block_records_fresh_down(monkeypatch, tmp_path):
+    """确定性 upstream_block（no eligible accounts）才写 fresh-down，后续直接拒。"""
     import subprocess
     from mcp_server.generators import runtime as rt
     from mcp_server import credentials as creds
@@ -163,7 +204,7 @@ def test_run_bridge_failure_records_fresh_down_and_stops_reprobing(monkeypatch, 
                          "last_verified": _iso(59)}})
 
     def boom(*a, **k):
-        raise subprocess.CalledProcessError(1, "bridgy.py", stderr="502 upstream")
+        raise subprocess.CalledProcessError(1, "bridgy.py", stderr="No eligible Seedance accounts")
     monkeypatch.setattr(rt.subprocess, "run", boom)
     with pytest.raises(subprocess.CalledProcessError):
         rt.run_bridge(["python", "bridgy.py", "image"],
@@ -173,7 +214,6 @@ def test_run_bridge_failure_records_fresh_down_and_stops_reprobing(monkeypatch, 
     assert view["health"] == "down" and view["stale"] is False
     assert "re-verification failed" in view["reason"]
 
-    # 第二次调用落进 fresh down：直接拒绝，不再探测（频率下限的体现）。
     monkeypatch.setenv("VAAS_HOSTED", "1")
     monkeypatch.setattr(rt, "current_owner", lambda: "service")
     monkeypatch.setattr(creds, "provider_peek", lambda kind: "ciyuan")

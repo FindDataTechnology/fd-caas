@@ -772,9 +772,13 @@ function healthz() {
   const failed = [];
   if (!engine.version) failed.push('Version');
   if (!chromeUsable(engine.chrome, doctorChromeOk)) failed.push('Chrome');
-  for (const name of REQUIRED_DOCTOR) {
-    if (!doctorChecks.find((c) => c.name === name && c.ok) && !failed.includes(name)) {
-      failed.push(name);
+  // 旧引擎没有 doctor --json（文本 fallback 无 checks）：不能因此恒 503，
+  // 退化为 version+chrome 两项判据。
+  if (doctorChecks.length) {
+    for (const name of REQUIRED_DOCTOR) {
+      if (!doctorChecks.find((c) => c.name === name && c.ok) && !failed.includes(name)) {
+        failed.push(name);
+      }
     }
   }
   const ok = failed.length === 0;
@@ -1195,7 +1199,7 @@ async function main() {
       `[vaas-render-plane] listening on ${cfg.bind}:${cfg.port} · engine=${ENGINE_PKG}@${engine.version} · chrome=${engine.chrome || 'unresolved'} · workers=${cfg.maxConcurrency} · workdir=${cfg.workdir}`,
     );
     if (engine.doctor) {
-      const failed = engine.doctor.checks.filter((c) => !c.ok).map((c) => c.name);
+      const failed = (engine.doctor.checks || []).filter((c) => !c.ok).map((c) => c.name);
       console.log(`[vaas-render-plane] doctor=${engine.doctor.ok ? 'ok' : 'degraded'}${failed.length ? ` · failed: ${failed.join(',')}` : ''}`);
     }
   });

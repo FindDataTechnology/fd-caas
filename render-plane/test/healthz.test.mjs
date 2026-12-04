@@ -40,6 +40,7 @@ const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('hyperframes 0.10.2'); process.exit(0); }
 if (args[0] === 'doctor') {
   const state = JSON.parse(fs.readFileSync(process.env.HYPERFRAMES_FAKE_STATE, 'utf8'));
+  if (state.text !== undefined) { console.log(state.text); process.exit(0); }
   console.log(JSON.stringify(state));
   process.exit(0);
 }
@@ -136,6 +137,17 @@ try {
   const recovered = await waitFor(Object.assign((body) => body.ok === true, { url: diskBad.url }));
   check('doctor 恢复 ⇒ 同一进程 healthz 自动回绿', recovered?.body.ok === true,
     { status: recovered?.status, failed: recovered?.body.failed, logs: diskBad.logs().slice(-300) });
+
+  // 5. 旧引擎无 doctor --json（文本 fallback、无 checks）⇒ 不能恒 503
+  await fsp.writeFile(fx.state, JSON.stringify({
+    text: 'hyperframes doctor\n✓ Version\n✓ Chrome  env: /usr/bin/chromium\n✓ Disk',
+  }));
+  const oldEngine = await start(fx);
+  servers.push(oldEngine);
+  const oe = await healthz(oldEngine.url);
+  check('旧引擎（无 checks）⇒ 仅 version+chrome 判定，ok:true 且 200',
+    oe.body.ok === true && oe.status === 200,
+    { status: oe.status, failed: oe.body.failed, doctor: oe.body.doctor });
 } finally {
   await Promise.all(servers.map(stop));
   await fsp.rm(fx.dir, { recursive: true, force: true });

@@ -125,6 +125,18 @@ def prepare(kind: str, params: dict) -> dict:
     return ctx
 
 
+def _deterministic_lane_block(stderr: str) -> bool:
+    """Only a definite upstream verdict may refresh `last_verified` to today.
+
+    A timeout or a 5xx is NOT evidence the lane is still blocked; recording a
+    fresh `down` for it would re-create the 7-day silent refusal this
+    re-verification exists to remove. Those preserve the old (stale) verdict,
+    so the next call probes again.
+    """
+    kind = str(classify_upstream_error("reverify", stderr))
+    return kind.startswith(("lane_down", "credential_unavailable"))
+
+
 def run_bridge(cmd: list[str], ctx: dict, timeout_s: Optional[int] = None) -> str:
     """Run a litellm-bridge subprocess with the per-call env overlay.
 
@@ -138,16 +150,15 @@ def run_bridge(cmd: list[str], ctx: dict, timeout_s: Optional[int] = None) -> st
                                 cwd=SCRIPTS_DIR, env=env,
                                 timeout=timeout_s or BRIDGE_TIMEOUT_S)
     except subprocess.TimeoutExpired as e:
-        if lane:
-            from ..lane_health import record_verification
-            record_verification(*lane, ok=False, reason="re-verification failed: upstream timed out")
+        # Transient: keep the stale verdict so the next call re-probes.
         raise classify_upstream_error(
             " ".join(str(x) for x in cmd[2:4]) or "bridge", "timed out",
         ) from e
-    except subprocess.CalledProcessError:
-        if lane:
+    except subprocess.CalledProcessError as e:
+        if lane and _deterministic_lane_block(e.stderr):
             from ..lane_health import record_verification
-            record_verification(*lane, ok=False, reason="re-verification failed: upstream call failed")
+            record_verification(*lane, ok=False,
+                                reason="re-verification failed: deterministic upstream block")
         raise
     if lane:
         from ..lane_health import record_verification
