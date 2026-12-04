@@ -30,7 +30,11 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 // ── 配置（全部走环境变量，缺省即可跑） ──────────────────────────────────────
 const cfg = {
   port: intEnv('VAAS_RENDER_PORT', 8099),
-  bind: process.env.VAAS_RENDER_BIND || '0.0.0.0',
+  // 默认只听 loopback：渲染面无内建 IAM，暴露到全网卡等于把队列与资产目录交给同网段。
+  bind: process.env.VAAS_RENDER_BIND || '127.0.0.1',
+  // 共享 token：/v1/render、资产写、debug 都要求。未配置时这些端点 fail closed。
+  token: process.env.VAAS_RENDER_TOKEN || '',
+  ratePerMin: Math.max(1, intEnv('VAAS_RENDER_RATE_PER_MIN', 600)),
   workdir: process.env.VAAS_RENDER_WORKDIR || '/tmp/vaas-render',
   maxConcurrency: Math.max(1, intEnv('VAAS_RENDER_MAX_CONCURRENCY', 1)),
   queueMax: Math.max(0, intEnv('VAAS_RENDER_QUEUE_MAX', 32)),
@@ -111,6 +115,50 @@ function json(res, status, body, extraHeaders = {}) {
 
 function sha256Hex(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+// ── 访问控制：共享 token + 每 IP 固定窗口限速 ────────────────────────────────
+const rateWindows = new Map(); // ip -> { start, count }
+
+function tokenMatches(got) {
+  if (typeof got !== 'string' || !cfg.token) return false;
+  const a = Buffer.from(got);
+  const b = Buffer.from(cfg.token);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function authorized(req) {
+  const auth = req.headers['authorization'] || '';
+  const m = /^Bearer\s+(.+)$/i.exec(auth);
+  return tokenMatches(m ? m[1] : req.headers['x-render-token']);
+}
+
+// 返回 true 表示请求已被拒绝（已写响应）。
+function rejectUnauthorized(req, res) {
+  if (!cfg.token) {
+    json(res, 503, { error: 'render auth not configured (set VAAS_RENDER_TOKEN)' });
+    return true;
+  }
+  if (!authorized(req)) {
+    json(res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
+    return true;
+  }
+  return false;
+}
+
+function rejectRateLimited(req, res) {
+  const ip = req.socket.remoteAddress || 'unknown';
+  const now = nowMs();
+  let w = rateWindows.get(ip);
+  if (!w || now - w.start >= 60_000) {
+    w = { start: now, count: 0 };
+    rateWindows.set(ip, w);
+  }
+  w.count += 1;
+  if (w.count <= cfg.ratePerMin) return false;
+  json(res, 429, { error: 'rate limit exceeded', limit_per_min: cfg.ratePerMin },
+    { 'Retry-After': '60' });
+  return true;
 }
 
 function stripAnsi(s) {
@@ -1105,24 +1153,27 @@ async function route(req, res) {
     return;
   }
   if (req.method === 'PUT' && p.startsWith('/v1/assets/')) {
+    if (rejectUnauthorized(req, res) || rejectRateLimited(req, res)) return;
     await handleAssetUpload(req, res, decodeURIComponent(p.slice('/v1/assets/'.length)));
     return;
   }
   if (req.method === 'POST' && p === '/v1/render') {
+    if (rejectUnauthorized(req, res) || rejectRateLimited(req, res)) return;
     await handleRender(req, res);
     return;
   }
   if (req.method === 'GET' && p === '/v1/_debug/env') {
+    if (rejectUnauthorized(req, res) || rejectRateLimited(req, res)) return;
     if (!cfg.debug) {
       json(res, 404, { error: 'not found' });
       return;
     }
     const keys = lastChildEnvKeys || [];
+    // 不返回键名本身：键名列表足以给攻击者指路（VAAS_* / OPENBAO_* 等）。
     json(res, 200, {
-      keys,
       count: keys.length,
+      leaked_count: keys.filter((k) => ENV_DENY_RE.test(k)).length,
       denied_pattern: ENV_DENY_RE.source,
-      leaked: keys.filter((k) => ENV_DENY_RE.test(k)),
       forced: FORCED_ENGINE_ENV,
     });
     return;

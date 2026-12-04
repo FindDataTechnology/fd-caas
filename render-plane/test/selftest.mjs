@@ -25,6 +25,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLANE_ROOT = path.resolve(HERE, '..');
 const SERVER = path.join(PLANE_ROOT, 'server.mjs');
 const EXAMPLE_HTML = path.join(PLANE_ROOT, 'examples', 'minimal', 'index.html');
+const TOKEN = 'selftest-token';
+const AUTH = { authorization: `Bearer ${TOKEN}` };
 
 // 1x1 透明 PNG：用作「素材」验证 sha256 入库与相对路径落位
 const PNG_1X1 = Buffer.from(
@@ -84,6 +86,7 @@ async function startPlane({ workdir, env = {}, port }) {
       VAAS_RENDER_WORKDIR: workdir,
       VAAS_RENDER_PORT: String(port),
       VAAS_RENDER_BIND: '127.0.0.1',
+      VAAS_RENDER_TOKEN: TOKEN,
       ...(process.env.HYPERFRAMES_BROWSER_PATH ? { HYPERFRAMES_BROWSER_PATH: process.env.HYPERFRAMES_BROWSER_PATH } : {}),
       ...env,
     },
@@ -112,7 +115,7 @@ async function render(port, body) {
   const t0 = Date.now();
   const res = await fetch(`http://127.0.0.1:${port}/v1/render`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...AUTH },
     body: JSON.stringify(body),
   });
   const buf = Buffer.from(await res.arrayBuffer());
@@ -208,7 +211,7 @@ async function main() {
     const pngSha = sha256(PNG_1X1);
     const put = await fetch(`http://127.0.0.1:${portA}/v1/assets/${pngSha}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/octet-stream' },
+      headers: { 'Content-Type': 'application/octet-stream', ...AUTH },
       body: PNG_1X1,
     });
     const putBody = await put.json();
@@ -222,6 +225,7 @@ async function main() {
     const badSha = sha256(Buffer.from('not-this-content'));
     const putBad = await fetch(`http://127.0.0.1:${portA}/v1/assets/${badSha}`, {
       method: 'PUT',
+      headers: { ...AUTH },
       body: PNG_1X1,
     });
     const putBadBody = await putBad.json();
@@ -385,14 +389,12 @@ async function main() {
     check('空 job_id → 400', rf.status === 400, String(rf.status));
 
     // ── env 白名单断言（服务端记录的子进程 env 键名） ────────────────────
-    const envDebug = await (await fetch(`http://127.0.0.1:${portA}/v1/_debug/env`)).json();
-    console.log('\n=== 渲染子进程 env 键名（/v1/_debug/env） ===');
+    const envDebug = await (await fetch(`http://127.0.0.1:${portA}/v1/_debug/env`, { headers: AUTH })).json();
+    console.log('\n=== 渲染子进程 env 键名（/v1/_debug/env，仅计数） ===');
     console.log(JSON.stringify(envDebug, null, 2));
-    const keys = envDebug.keys || [];
-    check('子进程 env 无泄露（leaked 为空）', (envDebug.leaked || []).length === 0, envDebug.leaked);
-    check('子进程 env 不含 VAAS_BEARER_TOKEN', !keys.some((k) => /VAAS_|BEARER|TOKEN|SECRET|API_KEY/i.test(k)), keys);
-    check('子进程 HOME 指向作业 tmpdir', keys.includes('HOME'), keys);
-    check('子进程保留 HYPERFRAMES_* 与 PATH', keys.includes('PATH') && keys.some((k) => k.startsWith('HYPERFRAMES_')), keys);
+    check('子进程 env 无泄露（leaked_count=0）', envDebug.leaked_count === 0, envDebug.leaked_count);
+    check('debug 不回显 env 键名', !('keys' in envDebug) && !('leaked' in envDebug), Object.keys(envDebug));
+    check('子进程 env 非空（白名单已生效）', envDebug.count > 0, envDebug.count);
 
     // ── 作业目录零残留（成功路径） ───────────────────────────────────────
     const jobsAfterSuccess = await listDir(path.join(workdirA, 'jobs'));

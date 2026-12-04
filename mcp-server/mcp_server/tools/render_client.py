@@ -164,6 +164,12 @@ def _error_detail(raw: bytes) -> str:
     return ", ".join(parts) or text[:500]
 
 
+def _auth_headers() -> dict:
+    """渲染面共享 token（VAAS_RENDER_TOKEN）；未配置时服务端会 401/503。"""
+    token = (os.getenv("VAAS_RENDER_TOKEN") or "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def _request(url: str, *, data: bytes, method: str, headers: dict,
              timeout: float) -> tuple[bytes, dict]:
     """单请求封装：成功返回 (body, headers)，失败统一抛 RenderPlaneError。"""
@@ -272,12 +278,14 @@ def submit_render(html: str, assets=None, fps: int = 30, quality: str = "looks",
                     _request(f"{base}/v1/assets/{digest}", data=blob,
                              method="PUT",
                              headers={"Content-Type":
-                                      "application/octet-stream"},
+                                      "application/octet-stream",
+                                      **_auth_headers()},
                              timeout=tmo)
                 return _request(
                     f"{base}/v1/render", data=body, method="POST",
                     headers={"Content-Type":
-                             "application/json; charset=utf-8"},
+                             "application/json; charset=utf-8",
+                             **_auth_headers()},
                     timeout=tmo)
             except RenderPlaneError as exc:
                 last_exc = exc

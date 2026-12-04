@@ -57,6 +57,18 @@ docker compose up -d --build
 # 多机 / 多实例：每台渲染机各跑一份，API 面 VAAS_RENDER_URL 指向 LB 或实例列表
 ```
 
+### 鉴权与网络面
+
+`/v1/render`、`/v1/assets/<sha256>`（PUT）与 `/v1/_debug/env` 都要求共享 token：
+`Authorization: Bearer $VAAS_RENDER_TOKEN`（或 `X-Render-Token`）。服务端未配置
+`VAAS_RENDER_TOKEN` 时这些端点 fail closed（503）；`/healthz`、`/v1/version` 保持公开。
+每 IP 还有固定窗口限速（`VAAS_RENDER_RATE_PER_MIN`，默认 600）。
+
+`VAAS_RENDER_BIND` 默认 **127.0.0.1**。`deploy/roll.sh` 只把端口发布到
+`RENDER_PUBLISH_ADDR`（默认 127.0.0.1，可设为 tailnet/内网地址），并通过
+`RENDER_TOKEN` / `RENDER_TOKEN_FILE` 注入 token；**不要再 `-p 8099:8099` 全网卡暴露**。
+`VAAS_RENDER_DEBUG=1` 时才挂 debug 端点，且它只返回计数、不回显 env 键名。
+
 API 面接入方式（compose 片段）：
 
 ```yaml

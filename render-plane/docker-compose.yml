@@ -19,6 +19,8 @@ services:
     mem_limit: 3g
     environment:
       VAAS_RENDER_PORT: "8099"
+      # 必填：/v1/render 与资产写要求共享 token（未设则服务 fail closed）
+      VAAS_RENDER_TOKEN: ${VAAS_RENDER_TOKEN:?set VAAS_RENDER_TOKEN}
       VAAS_RENDER_WORKDIR: /tmp/vaas-render
       VAAS_RENDER_MAX_CONCURRENCY: "1"
       VAAS_RENDER_QUEUE_MAX: "32"
