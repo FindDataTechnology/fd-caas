@@ -39,7 +39,7 @@ from .db import (
     ensure_db_exists, get_asset, usage_summary, expire_stale_jobs,
 )
 from .hosting import (
-    current_owner, is_hosted, service_auth_ok, verify_download,
+    current_owner, is_hosted, service_auth_ok, verify_download, SERVICE_OWNER,
 )
 from .tools.generate import (
     generate_voice, generate_image, edit_image, generate_video_submit, video_job_status,
@@ -90,6 +90,10 @@ for fn in CANONICAL_TOOLS:
 
 ARTIFACT_TTL_DAYS = int(os.getenv("VAAS_ARTIFACT_TTL_DAYS", "30"))
 
+# Top-level downloads/ dirs whose contents are shared across owners (the seed
+# BGM library). GC must never remove a whole such directory for one asset row.
+SHARED_ARTIFACT_DIRS = {"bgm"}
+
 
 def gc_expired_artifacts(now: float | None = None, ttl_days: int = ARTIFACT_TTL_DAYS) -> int:
     """
@@ -119,7 +123,7 @@ def gc_expired_artifacts(now: float | None = None, ttl_days: int = ARTIFACT_TTL_
     # expressed once, over every referencing table, rather than maintained as a
     # list that drifts each time a new table appears.
     rows = conn.execute(
-        "SELECT id, file_path FROM assets WHERE stage = 'rendered' "
+        "SELECT id, file_path, owner FROM assets WHERE stage = 'rendered' "
         "AND created_at < ? "
         "AND id NOT IN (SELECT asset_id FROM distribution WHERE asset_id IS NOT NULL) "
         "AND id NOT IN (SELECT asset_id FROM generation_jobs WHERE asset_id IS NOT NULL) "
@@ -143,14 +147,37 @@ def gc_expired_artifacts(now: float | None = None, ttl_days: int = ARTIFACT_TTL_
         file_path = row["file_path"]
         if file_path:
             target = (DOWNLOADS_DIR / file_path).resolve()
-            slug_dir = target.parent
-            if slug_dir.is_dir():
-                # containment by real path relation, not string prefix
-                # (downloads vs downloads_evil prefix trap; fix-hosted-generation-correctness)
-                if slug_dir.is_relative_to(DOWNLOADS_DIR.resolve()):
-                    shutil.rmtree(slug_dir, ignore_errors=True)
+            root = DOWNLOADS_DIR.resolve()
+            if not target.is_relative_to(root):
+                log.warning("GC refused: path escapes downloads: %s", target)
+            else:
+                parent = target.parent
+                rel_parent = parent.relative_to(root)
+                owner = row["owner"]
+                scoped_prefix = (
+                    None if owner in (None, "", SERVICE_OWNER)
+                    else f"{owner[:40]}--"
+                )
+                # Shared resource dirs (seed BGM library) and the downloads
+                # root hold more than this one asset — never rmtree them.
+                shared = bool(rel_parent.parts) and rel_parent.parts[0] in SHARED_ARTIFACT_DIRS
+                if parent == root or shared:
+                    log.warning("GC kept shared path for %s: %s", row["id"], target)
+                elif scoped_prefix and parent.name.startswith(scoped_prefix):
+                    # This directory is the asset's own owner-scoped slug dir.
+                    try:
+                        shutil.rmtree(parent)
+                    except OSError as exc:
+                        log.warning("GC could not remove %s: %s", parent, exc)
                 else:
-                    log.warning("GC refused: path escapes downloads: %s", slug_dir)
+                    # Historical/raw-slug path: remove only this asset's file,
+                    # never a directory that may hold other assets.
+                    try:
+                        target.unlink()
+                    except FileNotFoundError:
+                        pass
+                    except OSError as exc:
+                        log.warning("GC could not remove %s: %s", target, exc)
         removed += 1
     conn.commit()
     conn.close()
