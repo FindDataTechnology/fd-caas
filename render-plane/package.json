@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test/selftest.mjs && node test/auth.mjs && node test/asset-quota.mjs && node test/asset-queue-pin.mjs"
+    "test": "node test/selftest.mjs && node test/auth.mjs && node test/asset-quota.mjs && node test/asset-queue-pin.mjs && node test/same-job-dedupe.mjs"
   },
   "dependencies": {
     "hyperframes": "0.10.2"

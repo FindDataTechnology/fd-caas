@@ -1038,6 +1038,7 @@ async function handleRender(req, res) {
   const raced = cache.get(cacheKey);
   if (raced) {
     stats.done += 1;
+    for (const s of refShas) releaseAssetRef(s); // 入队时已 pin
     sem.release(); // 此处直接 return，不会进入下面的 try/finally
     await sendBuffer(res, raced.buf, {
       mime: raced.mime,
