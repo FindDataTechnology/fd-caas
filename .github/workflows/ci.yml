@@ -57,9 +57,13 @@ jobs:
         run: |
           node render-plane/test/auth.mjs
           node render-plane/test/asset-quota.mjs
+          node render-plane/test/asset-queue-pin.mjs
           node render-page/test/paths.mjs
           node render-page/test/concurrency.mjs
           node render-page/test/selftest.mjs
+
+      - name: publish bridge idempotency/ack
+        run: python scripts/test_publish_bridge.py
 
       - name: registry consistency
         run: python .agents/skills/fd-vaas-login/scripts/check-registry-consistency.py
