@@ -14,7 +14,7 @@ class FakeRenderPlane:
 
     def __init__(self):
         self.calls = []
-        self.engine = "hyperframes@0.9.26"
+        self.engine = "hyperframes@0.10.2"
         self.fail_with = None
 
     def __call__(self, html, assets=None, fps=30, quality="looks",
@@ -28,8 +28,8 @@ class FakeRenderPlane:
         if self.fail_with is not None:
             raise self.fail_with
         return (b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64,
-                {"x-engine": self.engine, "x-job-id": job_id,
-                 "x-render-ms": "1", "x-warnings": "[]"})
+                {"X-Engine": self.engine, "X-Job-Id": job_id,
+                 "X-Render-Ms": "1", "X-Warnings": "[]"})
 
     @property
     def last(self):

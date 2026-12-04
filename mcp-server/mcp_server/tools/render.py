@@ -352,6 +352,10 @@ def _replay_existing(scoped: str, owner: str, format: str) -> Optional[dict]:
         return None
     rel = replay.get("file_path") or ""
     meta = replay.get("metadata") or {}
+    # 重放键含 format：同 slug 不同格式不是同一产物（旧记录无 format 视为兼容）
+    if meta.get("format") not in (None, format):
+        delete_asset(replay["id"])
+        return None
     if replay.get("stage") != "failed" and rel and (VAAS_ROOT / "downloads" / rel).exists():
         result = {
             "id": replay["id"], "slug": replay["slug"], "file_path": rel,
@@ -424,8 +428,10 @@ def compose_storyboard(
     if not slug:
         import hashlib
         plan = json.dumps(
-            storyboard if bgm is None else {"storyboard": storyboard,
-                                            "bgm": _bgm_signature(bgm)},
+            {"storyboard": storyboard,
+             "bgm": None if bgm is None else _bgm_signature(bgm),
+             # 格式是计划的一部分：同 storyboard 不同 format 不得共用重放键
+             "format": format},
             ensure_ascii=False, sort_keys=True)
         slug = f"compose-{hashlib.sha256(plan.encode()).hexdigest()[:12]}"
 
@@ -482,7 +488,7 @@ def compose_storyboard(
     out_path.write_bytes(blob)
 
     total_frames = int(round(comp_meta["duration_s"] * fps))
-    engine = headers.get("x-engine") or RENDER_ENGINE
+    engine = headers.get("X-Engine") or headers.get("x-engine") or RENDER_ENGINE
 
     probed_s = _ffprobe_seconds(out_path)
     duration_ms = int(probed_s * 1000) if probed_s else None
@@ -492,6 +498,7 @@ def compose_storyboard(
     metadata = {"kind": "video_compose", "duration_ms": duration_ms,
                 "scenes": len(scenes), "fps": fps, "size": size,
                 "frames": total_frames, "voice": bool(audio_p),
+                "format": format,
                 "generator": engine, "engine": engine, "deterministic": True}
     if bgm is not None:
         metadata["bgm"] = {**_bgm_signature(bgm),
@@ -758,7 +765,8 @@ def _render_typed_video(type: str, script: str, inputs: Optional[dict],
     # ── 计划键（W1.4）：type+script+inputs+voice_path+bgm 全折入；同输入
     # 直接命中既有资产（跳过补图/TTS/渲染——重放全链免费）
     target_slug = slug or typed_plan_slug(
-        type, script, inputs, voice_path, bgm, engine=RENDER_ENGINE)
+        type, script, inputs, voice_path, bgm, engine=RENDER_ENGINE,
+        format=format or "mp4")
     replayed = _replay_existing(scoped_asset_slug(target_slug, owner), owner,
                                 format or "mp4")
     if replayed is not None:
@@ -824,7 +832,7 @@ def _render_typed_video(type: str, script: str, inputs: Optional[dict],
         raise RuntimeError(f"render plane unavailable: {exc}") from exc
     out_path.write_bytes(blob)
 
-    engine = headers.get("x-engine") or RENDER_ENGINE
+    engine = headers.get("X-Engine") or headers.get("x-engine") or RENDER_ENGINE
     probed_s = _ffprobe_seconds(out_path)
     duration_ms = int(probed_s * 1000) if probed_s else None
     rel_path = get_relative_path("video", target_slug, out_path.name)
@@ -835,6 +843,7 @@ def _render_typed_video(type: str, script: str, inputs: Optional[dict],
         metadata={**{"kind": "typed_video", "type": type, "engine": engine,
                      "generator": engine, "duration_ms": duration_ms,
                      "size": meta.get("size"), "fps": fps or FPS_DEFAULT,
+                     "format": format or "mp4",
                      "deterministic": True},
                   **({"bgm": {**_bgm_signature(bgm_spec),
                               "title": bgm_spec.get("title"),
