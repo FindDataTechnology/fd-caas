@@ -727,7 +727,7 @@ const activeAssetRefs = new Map(); // sha -> active job count
 // GC 读所有实例文件的并集。分文件避免多实例整表覆写、后写者胜。
 const INSTANCE_ID = String(process.env.VAAS_RENDER_INSTANCE_ID || process.pid).replace(/[^A-Za-z0-9_.-]/g, '_');
 const ASSET_PINS = path.join(ASSET_DIR, `.pinned.${INSTANCE_ID}`);
-const PIN_UNTRUSTED = path.join(ASSET_DIR, '.pinned.untrusted');
+const PIN_UNTRUSTED = path.join(ASSET_DIR, `.untrusted.${INSTANCE_ID}`);
 // 心跳重写 pin（即使引用未变），GC 用 mtime 判断清单是否陈旧。与 gc-assets.mjs 同 env。
 const PIN_HEARTBEAT_MS = Math.max(1, intEnv('VAAS_RENDER_PIN_HEARTBEAT_S', 300)) * 1000;
 let pinPersistFailures = 0;
@@ -736,14 +736,15 @@ function persistAssetRefs() {
     const tmp = `${ASSET_PINS}.tmp`;
     fs.writeFileSync(tmp, [...activeAssetRefs.keys()].join('\n'));
     fs.renameSync(tmp, ASSET_PINS);
+    // 只清自己的哨兵：别的实例的写失败标记不能由本实例擦除。
     try { fs.unlinkSync(PIN_UNTRUSTED); } catch { /* 没有哨兵即正常 */ }
+    pinPersistFailures = 0;
   } catch (err) {
     pinPersistFailures += 1;
     console.error(`[render-plane] pin persist failed (${pinPersistFailures}): ${err.message}`);
-    // 写失败时旧清单缺新引用。留下不可信哨兵让 GC 整体拒删（fail-safe），
-    // 下次写成功再清掉；哨兵也写不进时至少删掉本实例陈旧清单。
-    try { fs.writeFileSync(PIN_UNTRUSTED, `instance=${INSTANCE_ID} exit=${process.pid}`); } catch { /* 盘满等 */ }
-    try { fs.unlinkSync(ASSET_PINS); } catch { /* 无旧文件 */ }
+    // 写失败时旧 pin 清单缺新引用：保留旧文件，只留本实例哨兵让 GC 整体拒删。
+    // 哨兵随心跳重写刷新 mtime；死实例遗留的哨兵由 GC 按陈旧自愈清掉。
+    try { fs.writeFileSync(PIN_UNTRUSTED, `instance=${INSTANCE_ID} failures=${pinPersistFailures}`); } catch { /* 盘满等 */ }
   }
 }
 

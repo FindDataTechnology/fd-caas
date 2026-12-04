@@ -13,7 +13,7 @@
 ## What Changes
 
 - pin 落盘改为**每实例一份** `<assets>/.pinned.<instanceId>`，实例 ID 取 `VAAS_RENDER_INSTANCE_ID` 或 pid；GC 读所有实例文件的并集。
-- `persistAssetRefs` 失败时：`console.error` + `/healthz` 暴露 `pins.persist_failures` 计数；写 `.pinned.untrusted` 哨兵让 GC 整体拒删；server 另按心跳周期重写 pin，GC 用 pin 文件 mtime 判定清单陈旧（超过 3×心跳拒删）。
+- `persistAssetRefs` 失败时：`console.error` + `/healthz` 暴露 `pins.persist_failures` 计数（成功写后复位）；写**本实例** `.untrusted.<instanceId>` 哨兵让 GC 拒删，成功写只清自己的哨兵，失败不删旧 pin 文件；server 另按心跳周期重写 pin，GC 回收超过 3×心跳的陈旧 pin/哨兵/写临时文件（死实例自愈）。
 - GC 在每次 `unlink` 前重读 pin；读到新 pin 则跳过该候选。
 - GC 逐项 `statSync` 包 try，失败跳过继续；`readdir` 失败输出 `ok:false` 不删。
 - 回收超龄 `.tmp`/`.part`（宽松 TTL，默认 24h，`VAAS_RENDER_TMP_TTL_H`）；server 与 GC 用同一解析口径，`TTL=0` 两侧都取 1h 下限。

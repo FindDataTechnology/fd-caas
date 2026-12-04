@@ -34,7 +34,7 @@
 
 渲染宿主 SHALL 有定时镜像回收（`docker image prune` 保留最近 N 个、绝不删正在运行的）与磁盘阈值信号：盘占用超阈值时 `/healthz` MUST 体现为 degraded 并可被探针读到，使"涨满"在拒绝出片前就被发现。GC 与阈值 MUST 自带防误删（不删运行中容器镜像、不删挂载数据）。
 
-资产 TTL 回收 MUST 引用感知：删除候选前 MUST 查当前活动引用（含已入队作业的 pin）；被引用的资产 MUST NOT 删除，无论其文件年龄。每个 server 实例 MUST 把自己的引用写到独立 pin 文件，GC MUST 读取所有实例 pin 的并集。pin 清单缺失、写失败、读取不完整或因心跳停更而陈旧时，GC MUST 不删（保守失败方向），MUST NOT 退化为按文件年龄盲删。GC 在 `unlink` 每个候选前 MUST 重读 pin；期间新增的引用 MUST 救回该资产。单个候选的 `stat` 失败 MUST 跳过该项并继续，不得中断整轮。中断上传的 `.tmp`/`.part` 残留 SHALL 在宽松 TTL 后被回收；TTL 配置在 server 与 GC 两侧 MUST 同口径。
+资产 TTL 回收 MUST 引用感知：删除候选前 MUST 查当前活动引用（含已入队作业的 pin）；被引用的资产 MUST NOT 删除，无论其文件年龄。每个 server 实例 MUST 把自己的引用写到独立 pin 文件，成功写只清除自己的未信任哨兵；GC MUST 读取所有实例 pin 的并集。pin 清单缺失、某实例写失败留下新鲜哨兵、并集读取不完整或存在新鲜写临时文件时，GC MUST 不删（保守失败方向），MUST NOT 退化为按文件年龄盲删。
 
 #### Scenario: 盘涨到阈值先告警
 - **WHEN** 盘占用越过阈值但尚未满
@@ -56,9 +56,17 @@
 - **WHEN** 两个 server 实例各 pin 一个不同的超龄资产
 - **THEN** GC 读两个实例 pin 文件的并集，两个资产都保留
 
-#### Scenario: 写失败或清单陈旧不盲删
-- **WHEN** pin 落盘失败留下不可信哨兵，或 pin 文件超过 3 个心跳未更新
-- **THEN** GC 判清单不可信、不删除任何资产，且 `/healthz` 暴露写失败计数
+#### Scenario: 某实例写失败不盲删
+- **WHEN** 一个 server 实例 pin 落盘失败、留有自己的未信任哨兵，而另一实例写成功
+- **THEN** 成功实例 MUST NOT 清除失败实例的哨兵；GC 判清单不可信、不删除任何资产，且 `/healthz` 暴露本实例写失败计数（成功后复位）
+
+### Requirement: GC 死实例自愈与并发容错
+
+超过 3 个心跳未更新的 per-instance pin 文件、未信任哨兵与写临时文件 SHALL 被 GC 视为死实例遗留并回收，避免永久保护资产或使 GC 永久停摆。GC 在 `unlink` 每个候选前 MUST 重读 pin；期间新增的引用 MUST 救回该资产。单个候选的 `stat` 失败 MUST 跳过该项并继续，不得中断整轮。中断上传的 `.tmp`/`.part` 残留 SHALL 在宽松 TTL 后被回收；TTL 配置在 server 与 GC 两侧 MUST 同口径。
+
+#### Scenario: 死实例遗留自愈
+- **WHEN** 某实例崩溃，留下超过 3 个心跳未更新的 pin 文件、哨兵或写临时文件
+- **THEN** GC 回收这些陈旧文件并恢复正常判定，资产不再被永久保护、GC 不再永久停摆
 
 #### Scenario: unlink 前新 pin 救回候选
 - **WHEN** GC 已选定一个超龄无引用候选，但在删除前该资产被新作业 pin

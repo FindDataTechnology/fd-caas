@@ -17,15 +17,23 @@ pin 清单是 server 内存引用表的跨进程投影，GC 是独立进程。�
 5. **临时残留**：回收匹配 `<sha>.<pid>.<hex>.{tmp,part}` 且超过 `VAAS_RENDER_TMP_TTL_H`（默认 24h）的文件；它们不受 pin 保护。server 启动 sweep 也做同样回收。
 6. **TTL 口径统一**：GC 与 server 都先 `Number.parseInt` 再 `Number.isFinite` 判断缺省，然后 `Math.max(1, …)`；`VAAS_RENDER_ASSET_TTL_H=0` 两侧都按 1h。
 
+## v2 复核修正（独立复核 REJECT 项）
+
+1. **哨兵按实例**：写失败只留 `.untrusted.<instanceId>`，成功写只清自己的哨兵；不再全局 `unlink` 别人的失败标记，也不再在失败时删掉本实例旧 pin 文件（保留既有 pin，靠哨兵 + 陈旧检测 fail-safe）。
+2. **写临时文件自愈**：GC 对 `.pinned*.tmp` 不再一律永久判不可信；超过 3×心跳的视为崩溃残留回收，新鲜的本轮拒删。
+3. **死实例 pin 剔除**：并集读取前剔除超过 3×心跳未更新的 per-instance pin 文件（含陈旧哨兵），避免 `pid` 复用/崩溃后永久保护资产。
+4. **失败计数复位**：`pins.persist_failures` 在本实例写成功后清零，不再 latch 历史失败。
+5. TOCTOU（106→108 的无跨进程锁窗口）记录为已知限制，不阻塞。
+
 ## 取舍
 
 - 选每实例文件而非 merge-on-write：merge 需要 owner 归属才能在 release 时移除自己的引用，且崩溃实例的引用无法清；分文件天然隔离，GC 读并集更简单。
 - 心跳而非只靠哨兵：盘满/目录不可写时哨兵也可能写不进，mtime 陈旧检测是最后一道 fail-safe。代价是长时间无活动的实例仍会每 5 分钟写一次小文件。
 - `runGc` 导出 + `beforeUnlink` 缝：让 TOCTOU 可确定性测试，CLI 行为不变。
-- 已知限制（shortcut）：目录完全不可写时，从「写失败」到「mtime 判陈旧」之间有最多 3 个心跳（默认 15 分钟）窗口；彻底消除需让 `markAssetRef` 失败即拒绝作业，超出本轮范围。in-process `sweepAssets`/`evictAssets` 仍只看本实例内存引用，跨实例仅外部 GC 读并集。
+- 已知限制（shortcut）：目录完全不可写时，从「写失败」到「mtime 判陈旧」之间有最多 3 个心跳（默认 15 分钟）窗口；彻底消除需让 `markAssetRef` 失败即拒绝作业，超出本轮范围。in-process `sweepAssets`/`evictAssets` 仍只看本实例内存引用，跨实例仅外部 GC 读并集。GC 与 server 之间无跨进程锁，`beforeUnlink` 复检后到 `unlink` 之间仍有 106→108 的极小窗口。
 
 ## 验证
 
-- `render-plane/test/gc-pin-hardening.mjs`：多实例并集保留、写失败哨兵拒删、陈旧 pin 拒删、TOCTOU 救回、stat 抛错跳过、tmp/part 回收、TTL=0 口径。
-- RED（改动前）：旧 GC 对 `TTL=0` + 90 分钟龄资产 `removed:0`（按 168h 保留）；旧 GC 对 2h 未更新的 pin `removed:1`（删掉活动资产）；旧 server 两实例各 pin 一个资产后 `.pinned` 只剩后者，前者会被旧 GC 删除。
-- GREEN（改动后）：同一夹具新 GC 分别 `removed:1`、`ok:false`、两个 pin 文件并集保留两者。
+- `render-plane/test/gc-pin-hardening.mjs`：多实例并集保留、写失败哨兵拒删、**A 失败后 B 成功不清 A 哨兵且 A 旧 pin 保留**、**陈旧 `.pinned*.tmp`/哨兵/死实例 pin 自愈**、TOCTOU 救回、stat 抛错跳过、tmp/part 回收、TTL=0 口径。
+- RED（改动前）：旧 GC 对 `TTL=0` + 90 分钟龄资产 `removed:0`（按 168h 保留）；旧 GC 对 2h 未更新的 pin `removed:1`（删掉活动资产）；旧 server 两实例各 pin 一个资产后 `.pinned` 只剩后者，前者会被旧 GC 删除；旧 v1 修复后 F2 `removed:1`（B 清 A 哨兵）、F7 永久 `no-trustworthy-pin-state`、F1 死实例永久保护。
+- GREEN（改动后）：同一夹具新 GC 分别 `removed:1`、陈旧文件被回收后恢复、两个 pin 文件并集保留两者、F2/F7/F1 全部转绿。

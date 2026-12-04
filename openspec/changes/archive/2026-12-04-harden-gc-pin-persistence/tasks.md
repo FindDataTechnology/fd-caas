@@ -23,6 +23,13 @@
 - [x] T4.1 新增 `render-plane/test/gc-pin-hardening.mjs`，接入 `render-plane/package.json` 与 `.github/workflows/ci.yml`；更新 `gc-reference-aware.mjs` 适配每实例 pin 文件。
 - [x] T4.2 RED 对照：旧 GC 在 `TTL=0` 夹具 `removed:0`、陈旧 pin 夹具 `removed:1`；旧 server 双实例 `.pinned` 只剩后者。证据记入 design.md。
 
+### T6 独立复核 v2 修正
+
+- [x] T6.1 哨兵按实例 `.untrusted.<id>`；成功写只清自己的哨兵，失败不删旧 pin 文件。验证：F2 夹具（A 失败、B 成功）哨兵仍在、A 旧 pin 保留。
+- [x] T6.2 GC 自愈陈旧 `.pinned*.tmp`（超 3×心跳回收）与陈旧哨兵。验证：F7 夹具恢复删除。
+- [x] T6.3 GC 并集前剔除陈旧 per-instance pin 文件，死实例不再永久保护。验证：F1 夹具资产被回收。
+- [x] T6.4 `pins.persist_failures` 成功写后复位。
+
 ### T5 验收
 
 - [x] T5.1 `node render-plane/test/gc-reference-aware.mjs && node render-plane/test/gc-pin-hardening.mjs && node render-plane/test/asset-quota.mjs && node render-plane/test/asset-queue-pin.mjs` 全绿。

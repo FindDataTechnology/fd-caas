@@ -13,9 +13,10 @@ import { fileURLToPath } from 'node:url';
 
 const SHA_RE = /^[0-9a-f]{64}$/;
 const PIN_RE = /^\.pinned(\.|$)/;
-const PIN_SENTINEL = '.pinned.untrusted';
+const UNTRUSTED_RE = /^\.untrusted(\.|$)/;
 // server 每隔心跳周期重写 pin（即使引用未变），GC 据此判断清单是否陈旧。
 const HEARTBEAT_S = Math.max(1, intEnv('VAAS_RENDER_PIN_HEARTBEAT_S', 300));
+const STALE_MS = HEARTBEAT_S * 3 * 1000;
 // server 上传临时文件：<sha>.<pid>.<hex>.tmp；容忍 .part 变体。
 const TMP_RE = /^[0-9a-f]{64}\.\d+\.[0-9a-f]+\.(?:tmp|part)$/;
 
@@ -24,40 +25,52 @@ function intEnv(name, dflt) {
   return Number.isFinite(n) ? n : dflt;
 }
 
+// 陈旧文件自愈：超过 3×心跳未更新的 pin/哨兵/tmp 都是死实例遗留，删掉再判。
+function unlinkIfStale(p, now) {
+  try {
+    if (now - fs.statSync(p).mtimeMs > STALE_MS) { fs.unlinkSync(p); return true; }
+  } catch { return false; } // 读不到就不当作已清掉，保守拒删
+  return false;
+}
+
 // 返回 { trusted, pins }。trusted=false 表示 pin 状态缺失/损坏/陈旧/被标记不可信。
 function readPins(dir, now) {
-  let names;
+  let all;
   try {
-    names = fs.readdirSync(dir).filter((n) => PIN_RE.test(n) && !n.endsWith('.tmp'));
+    all = fs.readdirSync(dir);
   } catch {
     return { trusted: false, pins: new Set() };
   }
-  // 遗留的写临时文件说明某个实例正在写或写失败，此时并集不完整。
-  let hasMidWrite = false;
-  try {
-    hasMidWrite = fs.readdirSync(dir).some((n) => PIN_RE.test(n) && n.endsWith('.tmp'));
-  } catch { /* 读不到按陈旧处理 */ return { trusted: false, pins: new Set() }; }
-  if (names.length === 0 || hasMidWrite || names.includes(PIN_SENTINEL)) {
-    return { trusted: false, pins: new Set() };
+  // 新鲜哨兵 = 某实例写失败；陈旧哨兵由死实例遗留，清掉以自愈。
+  for (const n of all) {
+    if (!UNTRUSTED_RE.test(n)) continue;
+    if (!unlinkIfStale(path.join(dir, n), now)) return { trusted: false, pins: new Set() };
   }
+  // 新鲜 .pinned*.tmp = 实例正在写，并集不完整，本轮不删；陈旧的视为崩溃残留清掉。
+  let hasMidWrite = false;
+  for (const n of all) {
+    if (!(PIN_RE.test(n) && n.endsWith('.tmp'))) continue;
+    if (!unlinkIfStale(path.join(dir, n), now)) hasMidWrite = true;
+  }
+  if (hasMidWrite) return { trusted: false, pins: new Set() };
+  // 陈旧的 per-instance pin 文件是死实例（pid 复用/崩溃）遗留，剔除，避免永久保护资产。
   const pins = new Set();
-  let newest = 0;
-  try {
-    for (const n of names) {
-      const p = path.join(dir, n);
-      newest = Math.max(newest, fs.statSync(p).mtimeMs);
+  let live = 0;
+  for (const n of all) {
+    if (!(PIN_RE.test(n) && !n.endsWith('.tmp'))) continue;
+    const p = path.join(dir, n);
+    if (unlinkIfStale(p, now)) continue;
+    try {
+      live += 1;
       for (const line of fs.readFileSync(p, 'utf8').split('\n')) {
         const s = line.trim();
         if (s) pins.add(s);
       }
+    } catch {
+      return { trusted: false, pins: new Set() };
     }
-  } catch {
-    return { trusted: false, pins: new Set() };
   }
-  // 心跳 3 个周期未更新：实例可能已停写/盘满写不进，清单不可信。
-  if (now - newest > HEARTBEAT_S * 3 * 1000) {
-    return { trusted: false, pins: new Set() };
-  }
+  if (live === 0) return { trusted: false, pins: new Set() };
   return { trusted: true, pins };
 }
 

@@ -35,11 +35,14 @@ async function child() {
   const wd = process.env.GC_CHILD_WD;
   const assets = path.join(wd, "assets");
   fs.mkdirSync(assets, { recursive: true });
-  // 拦截 pin 落盘：在目标 pin 文件路径放一个目录，使 rename 失败。
-  if (mode === "fail") fs.mkdirSync(path.join(assets, `.pinned.${process.pid}`));
+  // 拦截 pin 落盘：在写临时文件路径放一个目录，使 writeFileSync/rename 失败。
+  if (mode === "fail") {
+    const id = process.env.VAAS_RENDER_INSTANCE_ID || process.pid;
+    fs.mkdirSync(path.join(assets, `.pinned.${id}.tmp`));
+  }
   const mod = await import(pathToFileURL(process.env.GC_CHILD_SRV).href);
   mod.markAssetRef(process.env.GC_CHILD_SHA);
-  const files = fs.readdirSync(assets).filter((n) => n.startsWith(".pinned"));
+  const files = fs.readdirSync(assets).filter((n) => n.startsWith(".pinned") || n.startsWith(".untrusted"));
   console.log(JSON.stringify({ pid: process.pid, files }));
 }
 
@@ -84,7 +87,7 @@ async function main() {
     });
     let info = {};
     try { info = JSON.parse(r.stdout.trim()); } catch { /* 见 stderr */ }
-    check("persist failure leaves untrusted sentinel", info.files?.includes(".pinned.untrusted"), JSON.stringify(info) + r.stderr);
+    check("persist failure leaves own untrusted sentinel", info.files?.some((f) => f.startsWith(".untrusted.")), JSON.stringify(info) + r.stderr);
     const p = path.join(assets, a);
     fs.writeFileSync(p, "x");
     fs.utimesSync(p, OLD, OLD);
@@ -93,7 +96,35 @@ async function main() {
     fs.rmSync(wd, { recursive: true, force: true });
   }
 
-  // 3) TOCTOU：unlink 前新 pin 救回
+  // 2b) 哨兵按实例：A 写失败，B 成功不能擦 A 的哨兵；A 的旧 pin 文件保留
+  {
+    const wd = tmp();
+    const assets = path.join(wd, "assets");
+    fs.mkdirSync(assets, { recursive: true });
+    const a1 = sha("A-old"), b = sha("B-ok");
+    const child = (mode, id, s) => spawnSync(process.execPath, [SELF], {
+      env: { ...process.env, GC_CHILD_MODE: mode, GC_CHILD_WD: wd, GC_CHILD_SRV: SERVER,
+        GC_CHILD_SHA: s, VAAS_RENDER_INSTANCE_ID: id, VAAS_RENDER_WORKDIR: wd },
+      encoding: "utf8",
+    });
+    child("pin", "A", a1);
+    child("fail", "A", sha("A-new")); // A 后续写失败
+    child("pin", "B", b);             // B 成功
+    const sentinelA = path.join(assets, ".untrusted.A");
+    const oldPin = path.join(assets, ".pinned.A");
+    check("instance B success does not clear instance A sentinel",
+      fs.existsSync(sentinelA) && !fs.existsSync(path.join(assets, ".untrusted.B")), fs.readdirSync(assets).join(","));
+    const oldPinText = fs.existsSync(oldPin) ? fs.readFileSync(oldPin, "utf8") : "";
+    check("failed instance keeps its previous pin file", oldPinText.includes(a1));
+    check("any fresh instance sentinel refuses deletion", (() => {
+      const p = path.join(assets, sha("victim"));
+      fs.writeFileSync(p, "x"); fs.utimesSync(p, OLD, OLD);
+      const out = runGc({ dir: assets, ttlH: 1, tmpTtlH: 1 });
+      return fs.existsSync(p) && out.ok === false;
+    })());
+    fs.rmSync(wd, { recursive: true, force: true });
+  }
+
   {
     const wd = tmp();
     const a = sha("toctou");
@@ -156,18 +187,49 @@ async function main() {
     fs.rmSync(wd, { recursive: true, force: true });
   }
 
-  // 7) 陈旧 pin（心跳停更）→ 拒删
+  // 6b) 崩溃遗留的 .pinned*.tmp 过期后自愈清掉，GC 恢复工作
   {
     const wd = tmp();
-    const a = sha("stale-pin");
+    const a = sha("after-crash");
+    fs.writeFileSync(path.join(wd, a), "x");
+    fs.utimesSync(path.join(wd, a), OLD, OLD);
+    fs.writeFileSync(path.join(wd, ".pinned.live"), "");
+    const crashTmp = path.join(wd, ".pinned.dead.tmp");
+    fs.writeFileSync(crashTmp, "");
+    fs.utimesSync(crashTmp, OLD, OLD);
+    const out = runGc({ dir: wd, ttlH: 1, tmpTtlH: 1 });
+    check("stale pin tmp self-heals and GC resumes", !fs.existsSync(crashTmp) && !fs.existsSync(path.join(wd, a)) && out.ok === true && out.removed === 1, JSON.stringify(out));
+    fs.rmSync(wd, { recursive: true, force: true });
+  }
+
+  // 6c) 死实例（旧 pid）pin 文件过期后剔除，不再永久保护资产
+  {
+    const wd = tmp();
+    const a = sha("dead-instance");
+    fs.writeFileSync(path.join(wd, a), "x");
+    fs.utimesSync(path.join(wd, a), OLD, OLD);
+    fs.writeFileSync(path.join(wd, ".pinned.live"), "");
+    const dead = path.join(wd, ".pinned.999999");
+    fs.writeFileSync(dead, a);
+    fs.utimesSync(dead, OLD, OLD);
+    const out = runGc({ dir: wd, ttlH: 1, tmpTtlH: 1 });
+    check("stale dead-instance pin dropped, asset reclaimed", !fs.existsSync(dead) && !fs.existsSync(path.join(wd, a)) && out.ok === true && out.removed === 1, JSON.stringify(out));
+    fs.rmSync(wd, { recursive: true, force: true });
+  }
+
+  // 7) 死实例遗留的未信任哨兵过期后自愈清掉
+  {
+    const wd = tmp();
+    const a = sha("stale-sentinel");
     const p = path.join(wd, a);
     fs.writeFileSync(p, "x");
     fs.utimesSync(p, OLD, OLD);
-    const pin = path.join(wd, ".pinned.stale");
-    fs.writeFileSync(pin, "");
-    fs.utimesSync(pin, OLD, OLD); // 2h 未更新，超过 3×5min 心跳
+    fs.writeFileSync(path.join(wd, ".pinned.live"), "");
+    const dead = path.join(wd, ".untrusted.999999");
+    fs.writeFileSync(dead, "");
+    fs.utimesSync(dead, OLD, OLD); // 2h 未刷新，超过 3×5min 心跳
     const out = runGc({ dir: wd, ttlH: 1, tmpTtlH: 1 });
-    check("stale pin state refuses deletion", fs.existsSync(p) && out.ok === false && out.removed === 0, JSON.stringify(out));
+    check("stale sentinel self-heals, GC resumes", !fs.existsSync(dead) && !fs.existsSync(p) && out.ok === true && out.removed === 1, JSON.stringify(out));
     fs.rmSync(wd, { recursive: true, force: true });
   }
 
