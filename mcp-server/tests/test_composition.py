@@ -413,6 +413,10 @@ class _Plane:
         self.puts = []
         self.posts = []
         self.status = 200
+        self.job_id_override = None   # spoof a different job in X-Job-Id
+        self.format_override = None   # spoof a different X-Format
+        self.omit_headers = False     # simulate a response with no identity headers
+        self.delay_s = 0.0            # simulate a slow render (client timeout)
         plane = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -436,11 +440,20 @@ class _Plane:
                 body = self._read()
                 plane.posts.append({"path": self.path,
                                     "json": json.loads(body.decode("utf-8"))})
+                if plane.delay_s:
+                    import time
+                    time.sleep(plane.delay_s)
                 if plane.status == 200:
                     payload = b"fake-mp4-bytes"
+                    req = plane.posts[-1]["json"]
                     self.send_response(200)
-                    self.send_header("X-Engine", "hyperframes@0.9.26")
-                    self.send_header("X-Job-Id", plane.posts[-1]["json"]["job_id"])
+                    if not plane.omit_headers:
+                        self.send_header("X-Engine", "hyperframes@0.9.26")
+                        self.send_header(
+                            "X-Job-Id",
+                            plane.job_id_override or req["job_id"])
+                        self.send_header(
+                            "X-Format", plane.format_override or req["format"])
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     self.wfile.write(payload)
@@ -544,6 +557,68 @@ class TestRenderClient:
                  {"path": "assets/v.mp3", "bytes": b"b"}],
                 job_id="j")
 
+    # ── fix-render-client-job-headers ──
+    def test_wrong_job_id_rejected(self):
+        with _Plane() as plane:
+            plane.job_id_override = "someone-elses-job"
+            with pytest.raises(render_client.RenderPlaneError) as ei:
+                render_client.submit_render(
+                    "<html>x</html>", None, job_id="mine",
+                    base_url=plane.base_url)
+        assert not ei.value.retryable
+        assert "job" in str(ei.value).lower()
+
+    def test_wrong_format_rejected(self):
+        with _Plane() as plane:
+            plane.format_override = "webm"
+            with pytest.raises(render_client.RenderPlaneError) as ei:
+                render_client.submit_render(
+                    "<html>x</html>", None, job_id="mine", format="mp4",
+                    base_url=plane.base_url)
+        assert not ei.value.retryable
+
+    def test_missing_identity_headers_rejected(self):
+        with _Plane() as plane:
+            plane.omit_headers = True
+            with pytest.raises(render_client.RenderPlaneError) as ei:
+                render_client.submit_render(
+                    "<html>x</html>", None, job_id="mine",
+                    base_url=plane.base_url)
+        assert not ei.value.retryable
+
+    def test_matching_headers_succeed(self):
+        with _Plane() as plane:
+            data, headers = render_client.submit_render(
+                "<html>x</html>", None, job_id="mine", format="mp4",
+                base_url=plane.base_url)
+        assert data == b"fake-mp4-bytes"
+        assert headers["X-Job-Id"] == "mine"
+        assert headers["X-Format"] == "mp4"
+
+
+@pytest.mark.real_render  # 自带假 HTTP 服务，不走 autouse 打桩
+class TestRenderClientTimeout:
+    """fix-render-timeout-retry: a timed-out POST must not be re-sent."""
+
+    def test_timeout_not_retried(self, monkeypatch):
+        with _Plane() as plane:
+            plane.delay_s = 1.5
+            monkeypatch.setenv("VAAS_RENDER_RETRIES", "3")
+            with pytest.raises(render_client.RenderPlaneError) as ei:
+                render_client.submit_render(
+                    "<html>x</html>", None, job_id="slow",
+                    base_url=plane.base_url, timeout=0.4)
+        assert ei.value.timed_out and not ei.value.retryable
+        posts = [p for p in plane.posts if p["path"] == "/v1/render"]
+        assert len(posts) == 1, f"timed-out POST was re-sent {len(posts)}x"
+
+    def test_connection_refused_is_retryable(self):
+        err = render_client.RenderPlaneError("unreachable", status=None)
+        assert err.retryable
+
+    def test_default_timeout_exceeds_server_default(self):
+        assert render_client.DEFAULT_TIMEOUT_S > 600
+
 
 @pytest.mark.real_render  # 自带假 HTTP 服务，不走 autouse 打桩
 class TestRenderPlaneRetry:
@@ -561,8 +636,15 @@ class TestRenderPlaneRetry:
 
             def do_POST(self):
                 hits.append(("POST", status))
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length)
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
+                if status == 200:
+                    req = json.loads(body.decode("utf-8") or "{}")
+                    self.send_header("X-Engine", "test")
+                    self.send_header("X-Job-Id", req.get("job_id", ""))
+                    self.send_header("X-Format", req.get("format", "mp4"))
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)

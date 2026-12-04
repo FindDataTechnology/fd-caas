@@ -1026,6 +1026,21 @@ async function handleRender(req, res) {
     return;
   }
 
+  // 同一 job 的并发请求：排队等到 sem 时先手通常已完成并写入结果缓存，
+  // 复查一次即可复用，绝不为同一 job 起第二份渲染。
+  // shortcut: 依赖默认 maxConcurrency=1 且产物可缓存（<=cacheMaxBytes）；
+  // 调高并发或大产物时需改为 in-flight promise 去重。
+  const raced = cache.get(cacheKey);
+  if (raced) {
+    stats.done += 1;
+    sem.release(); // 此处直接 return，不会进入下面的 try/finally
+    await sendBuffer(res, raced.buf, {
+      mime: raced.mime,
+      extra: { ...raced.headers, 'X-Cache': 'hit' },
+    });
+    return;
+  }
+
   stats.active += 1;
   const refShas = [...new Set(assetEntries.map((a) => a.sha256))];
   for (const s of refShas) markAssetRef(s);

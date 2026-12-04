@@ -51,7 +51,7 @@ def test_rate_reaches_request_body(monkeypatch):
     def fake_request(url, data=None, method="GET", headers=None, timeout=None):
         sent["url"] = url
         sent["body"] = data
-        return b"", {}
+        return b"", {"X-Job-Id": "j", "X-Format": "mp4"}
 
     monkeypatch.setattr(render_client, "_request", fake_request)
     render_client.submit_render(

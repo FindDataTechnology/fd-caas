@@ -27,6 +27,7 @@ import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Optional
 
@@ -34,22 +35,63 @@ __all__ = ["RenderPlaneError", "submit_render", "DEFAULT_BASE_URL",
            "DEFAULT_TIMEOUT_S"]
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8099"
-DEFAULT_TIMEOUT_S = 600.0
+# Client budget must exceed the render plane's own VAAS_RENDER_TIMEOUT_S
+# (default 600) so a slow-but-successful render returns before the client
+# gives up and mistakenly looks like a failure.
+DEFAULT_TIMEOUT_S = 660.0
 
 
 class RenderPlaneError(RuntimeError):
     """渲染面调用失败。status=None 表示不可达/超时（可重试）。"""
 
-    def __init__(self, message: str, status: Optional[int] = None):
+    def __init__(self, message: str, status: Optional[int] = None, *,
+                 timed_out: bool = False,
+                 retryable: Optional[bool] = None):
         super().__init__(message)
         self.status = status
+        # 请求已发出后的本地超时：服务端可能仍在渲染，重投同一 POST 会重复出片。
+        self.timed_out = timed_out
+        self._retryable_override = retryable
 
     @property
     def retryable(self) -> bool:
-        # 不可达/超时（status None）、限流 429、网关类 5xx 可换实例重试；
-        # 400（composition 不合规）/413（过大）重试无意义
+        if self._retryable_override is not None:
+            return self._retryable_override
+        if self.timed_out:
+            return False  # 已发出、可能仍在上游跑：不自动重试
+        # 不可达（连接前失败，status None）、限流 429、网关类 5xx 可换实例重试；
+        # 400（composition 不合规）/413（过大）/响应身份不符 重试无意义
         return self.status is None or self.status in (429, 500, 502, 503, 504)
-    """渲染面调用失败（配置/网络/HTTP 错误统一口径）。"""
+
+
+def _header(headers: dict, name: str) -> Optional[str]:
+    """Case-insensitive response-header lookup."""
+    for key, value in headers.items():
+        if key.lower() == name.lower():
+            return value
+    return None
+
+
+def _validate_identity(data: bytes, headers: dict, job_id: str,
+                       fmt: str) -> tuple[bytes, dict]:
+    """Response must belong to THIS job and format (multi-instance safety)."""
+    got_job = _header(headers, "X-Job-Id")
+    got_fmt = _header(headers, "X-Format")
+    if got_job is None or got_fmt is None:
+        raise RenderPlaneError(
+            "render plane response missing X-Job-Id/X-Format — refusing to "
+            "accept an unidentified artifact", retryable=False)
+    # 服务端对非 ASCII job_id 做百分号编码（header 只允许 latin1）
+    if urllib.parse.unquote(got_job).strip() != job_id.strip():
+        raise RenderPlaneError(
+            f"render plane returned job {got_job!r}, expected {job_id!r} — "
+            "wrong route/cache; refusing to store another job's output",
+            retryable=False)
+    if got_fmt.strip().lower() != fmt.strip().lower():
+        raise RenderPlaneError(
+            f"render plane returned format {got_fmt!r}, expected {fmt!r}",
+            retryable=False)
+    return data, headers
 
 
 def _base_urls(base_url: Optional[str] = None) -> list[str]:
@@ -183,12 +225,19 @@ def _request(url: str, *, data: bytes, method: str, headers: dict,
             f"render plane {exc.code} {method} {url}: {detail}",
             status=exc.code) from exc
     except urllib.error.URLError as exc:
+        timed_out = isinstance(exc.reason, TimeoutError)
+        if timed_out:
+            raise RenderPlaneError(
+                f"render plane {method} {url} timed out after {timeout:g}s — "
+                "the job may still be running upstream; not retried to avoid "
+                "a duplicate render", timed_out=True) from exc
         raise RenderPlaneError(
             f"render plane unreachable: {url} ({exc.reason}) — "
             "启动渲染面或设置 VAAS_RENDER_URL") from exc
     except (TimeoutError, OSError) as exc:
         raise RenderPlaneError(
-            f"render plane {method} {url} failed after {timeout:g}s: {exc}") from exc
+            f"render plane {method} {url} timed out after {timeout:g}s: {exc}",
+            timed_out=isinstance(exc, TimeoutError)) from exc
 
 
 def submit_render(html: str, assets=None, fps: int = 30, quality: str = "looks",
@@ -281,12 +330,14 @@ def submit_render(html: str, assets=None, fps: int = 30, quality: str = "looks",
                                       "application/octet-stream",
                                       **_auth_headers()},
                              timeout=tmo)
-                return _request(
+                data, resp_headers = _request(
                     f"{base}/v1/render", data=body, method="POST",
                     headers={"Content-Type":
                              "application/json; charset=utf-8",
                              **_auth_headers()},
                     timeout=tmo)
+                return _validate_identity(data, resp_headers,
+                                          job_id.strip(), format.strip())
             except RenderPlaneError as exc:
                 last_exc = exc
                 if not exc.retryable:

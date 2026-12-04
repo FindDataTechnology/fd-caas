@@ -12,6 +12,15 @@ import pytest
 class FakeRenderPlane:
     """记录调用参数，返回确定性的假成片。"""
 
+    @staticmethod
+    def _payload(fmt):
+        fmt = (fmt or "mp4").lower()
+        if fmt == "webm":
+            return b"\x1aE\xdf\xa3" + b"\x00" * 64
+        if fmt == "gif":
+            return b"GIF89a" + b"\x00" * 64
+        return b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64
+
     def __init__(self):
         self.calls = []
         self.engine = "hyperframes@0.10.2"
@@ -27,8 +36,9 @@ class FakeRenderPlane:
                            "max_bitrate": max_bitrate})
         if self.fail_with is not None:
             raise self.fail_with
-        return (b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64,
+        return (self._payload(format),
                 {"X-Engine": self.engine, "X-Job-Id": job_id,
+                 "X-Format": format,
                  "X-Render-Ms": "1", "X-Warnings": "[]"})
 
     @property

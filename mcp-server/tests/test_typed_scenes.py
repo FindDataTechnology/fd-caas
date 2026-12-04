@@ -119,8 +119,11 @@ def fake_render_pipeline(monkeypatch):
                "job_id": job_id, "format": format, "quality": quality}
         renderer.submits.append(rec)
         _fake_submit.last = rec
-        return b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64, \
-               {"X-Engine": "hyperframes@0.10.2"}
+        payload = (b"\x1aE\xdf\xa3" + b"\x00" * 64
+                   if (format or "mp4").lower() == "webm"
+                   else b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64)
+        return payload, {"X-Engine": "hyperframes@0.10.2",
+                         "X-Job-Id": job_id, "X-Format": format}
 
     monkeypatch.setattr(render_client, "submit_render", _fake_submit)
     return renderer

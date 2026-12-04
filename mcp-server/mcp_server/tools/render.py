@@ -341,6 +341,45 @@ def _assert_scenes_offline(scene_htmls: list[str], scenes: list[dict]) -> None:
             "offline):\n  " + "\n  ".join(f"- {v}" for v in violations))
 
 
+_DECODABLE_FORMATS = ("mp4", "mov", "webm")
+
+
+def _video_blob_ok(data: bytes, fmt: str) -> bool:
+    """Non-empty and carries the container magic bytes for the target format.
+
+    Guards against a 200 HTML error page or a truncated stream being stored as
+    a finished video. Unknown/archive formats (png-sequence/hls) only need to
+    be non-empty — the plane already rejects an empty artifact.
+    """
+    if not data:
+        return False
+    fmt = (fmt or "mp4").lower()
+    if fmt in ("mp4", "mov"):
+        return len(data) >= 12 and data[4:8] == b"ftyp"
+    if fmt == "webm":
+        return data[:4] == b"\x1aE\xdf\xa3"
+    if fmt == "gif":
+        return data[:4] == b"GIF8"
+    return True
+
+
+def _render_output_valid(path: Path, fmt: str) -> bool:
+    """An on-disk artifact is replay-worthy only if it is a real, decodable file."""
+    try:
+        if path.stat().st_size <= 0:
+            return False
+        with open(path, "rb") as fh:
+            head = fh.read(16)
+    except OSError:
+        return False
+    if not _video_blob_ok(head, fmt):
+        return False
+    if (fmt or "mp4").lower() in _DECODABLE_FORMATS:
+        probed = _ffprobe_seconds(path)
+        return bool(probed and probed > 0)
+    return True
+
+
 def _replay_existing(scoped: str, owner: str, format: str) -> Optional[dict]:
     """Plan-level replay: this renderer is deterministic, so an identical
     plan must return the existing asset instead of colliding on the
@@ -358,7 +397,8 @@ def _replay_existing(scoped: str, owner: str, format: str) -> Optional[dict]:
     if meta.get("format") not in (None, format):
         delete_asset(replay["id"], owner=owner)
         return None
-    if replay.get("stage") != "failed" and rel and (VAAS_ROOT / "downloads" / rel).exists():
+    if (replay.get("stage") != "failed" and rel
+            and _render_output_valid(VAAS_ROOT / "downloads" / rel, format)):
         result = {
             "id": replay["id"], "slug": replay["slug"], "file_path": rel,
             "duration_ms": meta.get("duration_ms"),
@@ -487,12 +527,24 @@ def compose_storyboard(
             format=format, job_id=scoped, **_render_rate_kwargs())
     except render_client.RenderPlaneError as exc:
         raise RuntimeError(f"render plane unavailable: {exc}") from exc
+    if not _video_blob_ok(blob, format):
+        raise RuntimeError(
+            f"render plane returned an empty/invalid {format} artifact — "
+            "not storing or billing it")
     out_path.write_bytes(blob)
 
     total_frames = int(round(comp_meta["duration_s"] * fps))
     engine = headers.get("X-Engine") or headers.get("x-engine") or RENDER_ENGINE
 
     probed_s = _ffprobe_seconds(out_path)
+    if (format or "mp4").lower() in _DECODABLE_FORMATS and not probed_s:
+        try:
+            out_path.unlink()
+        except OSError:
+            pass
+        raise RuntimeError(
+            "render plane returned an undecodable artifact — not storing or "
+            "billing it")
     duration_ms = int(probed_s * 1000) if probed_s else None
 
     rel_path = get_relative_path("video", scoped, f"{slug}.{format}")
@@ -514,11 +566,12 @@ def compose_storyboard(
         type="video", slug=scoped, file_path=rel_path,
         metadata=metadata, stage="rendered", owner=owner,
     )
-    record_usage(
-        owner=owner, tool="render_video", provider="render-plane",
-        model=engine, units=round(total_frames / fps, 3),
-        unit_type="second", credential_source="local", asset_id=content_id,
-    )
+    if _created:  # 并发败者采纳已有资产行：同一产物只计费一次
+        record_usage(
+            owner=owner, tool="render_video", provider="render-plane",
+            model=engine, units=round(total_frames / fps, 3),
+            unit_type="second", credential_source="local", asset_id=content_id,
+        )
 
     result = {
         "id": content_id, "slug": scoped, "file_path": rel_path,
@@ -833,10 +886,22 @@ def _render_typed_video(type: str, script: str, inputs: Optional[dict],
             **_render_rate_kwargs())
     except render_client.RenderPlaneError as exc:
         raise RuntimeError(f"render plane unavailable: {exc}") from exc
+    if not _video_blob_ok(blob, format or "mp4"):
+        raise RuntimeError(
+            f"render plane returned an empty/invalid {format or 'mp4'} "
+            "artifact — not storing or billing it")
     out_path.write_bytes(blob)
 
     engine = headers.get("X-Engine") or headers.get("x-engine") or RENDER_ENGINE
     probed_s = _ffprobe_seconds(out_path)
+    if (format or "mp4").lower() in _DECODABLE_FORMATS and not probed_s:
+        try:
+            out_path.unlink()
+        except OSError:
+            pass
+        raise RuntimeError(
+            "render plane returned an undecodable artifact — not storing or "
+            "billing it")
     duration_ms = int(probed_s * 1000) if probed_s else None
     rel_path = get_relative_path("video", disk_slug, out_path.name)
     # 并发同计划键：败者唯一约束 → 采纳先写入的行（不冒 500）
@@ -856,10 +921,11 @@ def _render_typed_video(type: str, script: str, inputs: Optional[dict],
                   "typed": {**meta,
                             "generated_images": generated_images or None}},
         stage="rendered", owner=owner)
-    record_usage(
-        owner=owner, tool="render_video", provider="render-plane", model=engine,
-        units=round(meta.get("scene_seconds") or 0.0, 3),
-        unit_type="second", credential_source="local", asset_id=content_id)
+    if _created:  # 并发败者采纳已有资产行：同一产物只计费一次
+        record_usage(
+            owner=owner, tool="render_video", provider="render-plane", model=engine,
+            units=round(meta.get("scene_seconds") or 0.0, 3),
+            unit_type="second", credential_source="local", asset_id=content_id)
 
     result = {"id": content_id, "slug": scoped_asset_slug(target_slug, owner),
               "file_path": rel_path, "duration_ms": duration_ms,
