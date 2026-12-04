@@ -7,7 +7,7 @@
     "shared-instance"
   ],
   "visibility": "public",
-  "description": "萬星 VaaS 生成面（托管 hosted 形态，24 工具）：生成(图文/视频/语音/改图)、渲染(video/still/document)、模板、产物资产、生成器注册表、内容源检索(source_*)、引用存证与草稿门(citation_*)。publish_* 六件属发布面，ADR-0004 从不多租户托管，hosted 形态运行时不注册。",
+  "description": "萬星 VaaS 生成面（托管 hosted 形态，23 工具）：生成(图文/视频/语音/改图)、渲染(video/still/document)、模板、产物资产、生成器注册表、内容源检索(source_*)、引用存证与草稿门(citation_*)。publish_* 六件属发布面，ADR-0004 从不多租户托管，hosted 形态运行时不注册；reference_clips_check 属全局维护工具，仅本地/stdio 面。",
   "naming_convention": {
     "order": "verb_noun",
     "applies_to": "new_tools",
@@ -24,8 +24,7 @@
         "generate_video_submit",
         "video_job_status",
         "models_voices",
-        "voiceover_assemble",
-        "reference_clips_check"
+        "voiceover_assemble"
       ]
     },
     {
@@ -104,7 +103,6 @@
       "generate_video_submit",
       "generate_voice",
       "models_voices",
-      "reference_clips_check",
       "registry_describe_generator",
       "registry_list_generators",
       "render_document",
@@ -118,6 +116,6 @@
       "voiceover_assemble"
     ],
     "internal_tools": [],
-    "note": "以现网 hosted 运行时 24 工具为准；hosted 面==commercial 面（publish_* 六件运行时不注册，故不在内）。citation_* 四件全 commercial。"
+    "note": "以现网 hosted 运行时 23 工具为准；hosted 面==commercial 面（publish_* 六件运行时不注册，故不在内）。citation_* 四件全 commercial。reference_clips_check 仅本地/stdio 维护面。"
   }
 }

@@ -144,7 +144,7 @@ def assemble(
                 "warnings": ["idempotent replay: whole plan reused, no re-billing"],
                 "idempotent_replay": True,
             }
-        delete_asset(replay["id"])
+        delete_asset(replay["id"], owner=owner)
 
     per_result = []
     seg_files: list[tuple[Path, float]] = []

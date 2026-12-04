@@ -9,8 +9,9 @@ subprocess per state is the reliable isolation.
 
   stdio  (default)            → 30 tools: 24 hosted + 6 publish (stdio-only plane)
   hosted (VAAS_HOSTED=1)      → 23 tools; publish_* gone, orchestrate_*/legacy
-                                aliases gone, and a publish_video tool call is
-                                rejected (Unknown tool — nothing executes).
+                                aliases gone, reference_clips_check (maintenance,
+                                global ref assets) gone, and a publish_video tool
+                                call is rejected (Unknown tool — nothing executes).
 """
 
 import functools
@@ -29,7 +30,6 @@ ROOT = Path(__file__).parent.parent
 HOSTED_TOOLS = [
     "generate_voice", "generate_image", "edit_image", "generate_video_submit",
     "video_job_status", "models_voices", "voiceover_assemble",
-    "reference_clips_check",
     "render_video", "render_still", "render_document",
     "templates_list", "templates_get",
     "assets_list", "assets_get", "assets_stats",
@@ -43,7 +43,7 @@ PUBLISH_TOOLS = [
     "publish_video", "publish_article", "publish_validate_ready",
     "publish_get_config", "publish_simulate", "publish_record",
 ]
-STDIO_TOOLS = HOSTED_TOOLS + PUBLISH_TOOLS
+STDIO_TOOLS = HOSTED_TOOLS + PUBLISH_TOOLS + ["reference_clips_check"]
 
 # Retired in Wave1 and must never resurface (legacy aliases included).
 RETIRED_TOOLS = [
@@ -99,7 +99,7 @@ def _probe(hosted: bool, call_publish: bool) -> dict:
 
 
 class TestStdioSurface:
-    """Default mode: full 29-tool surface, publish plane included."""
+    """Default mode: full 30-tool surface, publish plane included."""
 
     def test_stdio_surface_is_30_exact(self):
         names = _probe(hosted=False, call_publish=False)["names"]
@@ -110,15 +110,15 @@ class TestStdioSurface:
 
 
 class TestHostedSurface:
-    """VAAS_HOSTED=1 / VAAS_TRANSPORT=http: 24 hosted tools, publish plane gone."""
+    """VAAS_HOSTED=1 / VAAS_TRANSPORT=http: 23 hosted tools, publish plane gone."""
 
     @pytest.fixture(scope="class")
     def hosted_names(self):
         return _probe(hosted=True, call_publish=False)["names"]
 
-    def test_hosted_surface_is_24_exact(self, hosted_names):
+    def test_hosted_surface_is_23_exact(self, hosted_names):
         assert sorted(hosted_names) == sorted(HOSTED_TOOLS), hosted_names
-        assert len(hosted_names) == 24
+        assert len(hosted_names) == 23
 
     def test_publish_plane_not_registered(self, hosted_names):
         leaked = [n for n in hosted_names if n.startswith("publish")]

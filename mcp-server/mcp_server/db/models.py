@@ -204,10 +204,14 @@ def get_asset_by_slug(slug: str, owner: Optional[str] = None) -> Optional[dict]:
     return _enrich(_parse(row))
 
 
-def delete_asset(asset_id: str) -> None:
-    """Delete one asset row (files are reclaimed by the artifact GC)."""
+def delete_asset(asset_id: str, owner: str) -> None:
+    """Delete one asset row owned by `owner` (files are reclaimed by GC).
+
+    Owner is mandatory: an unscoped delete let a hosted call remove another
+    owner's asset by id (fix-reference-clips-hosted-global).
+    """
     conn = get_connection()
-    conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
+    conn.execute("DELETE FROM assets WHERE id = ? AND owner = ?", (asset_id, owner))
     conn.commit()
     conn.close()
 
@@ -434,8 +438,15 @@ def get_asset_stats(owner: Optional[str] = None) -> dict:
     by_stage = [dict(r) for r in conn.execute(
         f"SELECT stage, COUNT(*) count FROM assets {owner_cond} GROUP BY stage ORDER BY count DESC",
         owner_param)]
-    by_platform = [dict(r) for r in conn.execute(
-        "SELECT platform, COUNT(*) count FROM distribution GROUP BY platform ORDER BY count DESC")]
+    if owner is None:
+        by_platform = [dict(r) for r in conn.execute(
+            "SELECT platform, COUNT(*) count FROM distribution GROUP BY platform ORDER BY count DESC")]
+    else:
+        # distribution has no owner column; the asset it points at does.
+        by_platform = [dict(r) for r in conn.execute(
+            "SELECT d.platform, COUNT(*) count FROM distribution d "
+            "JOIN assets a ON a.id = d.asset_id WHERE a.owner = ? "
+            "GROUP BY d.platform ORDER BY count DESC", [owner])]
     conn.close()
     return {
         "total_assets": sum(t["count"] for t in by_type),

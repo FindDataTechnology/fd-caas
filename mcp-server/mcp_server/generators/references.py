@@ -8,6 +8,7 @@ asked), producing a per-voice diff report for upstream/vendor drift review.
 from typing import Optional
 
 from ..db import delete_asset, get_asset_by_slug, insert_content, generate_id
+from ..hosting import current_owner
 from ..utils import DOWNLOADS_DIR, ensure_directory, get_relative_path
 from .manifest import load_manifest
 from .tts import synthesize
@@ -15,10 +16,10 @@ from .tts import synthesize
 REFERENCE_TEXT = "百席共创计划，让 AI 成为你团队的一部分。"
 
 
-def _ensure_ref(provider: str, model: dict, voice: dict, regenerate: bool) -> dict:
+def _ensure_ref(provider: str, model: dict, voice: dict, regenerate: bool, owner: str) -> dict:
     vid = voice.get("id")
     slug = f"ref-{provider}-{vid}"
-    existing = get_asset_by_slug(slug, owner=None)
+    existing = get_asset_by_slug(slug, owner=owner)
 
     def _has_file(item: Optional[dict]) -> bool:
         if not item:
@@ -28,7 +29,7 @@ def _ensure_ref(provider: str, model: dict, voice: dict, regenerate: bool) -> di
 
     if regenerate or not (existing and _has_file(existing)):
         if existing:
-            delete_asset(existing["id"])
+            delete_asset(existing["id"], owner=owner)
         probed = synthesize(
             text=REFERENCE_TEXT, voice=vid, slug=slug,
             idempotency_key=f"reference:{provider}:{vid}",
@@ -60,6 +61,7 @@ def _ensure_ref(provider: str, model: dict, voice: dict, regenerate: bool) -> di
 def reference_clips_check(regenerate_all: bool = False) -> dict:
     """Generate/review reference clips for every active voice; returns a report."""
     manifest = load_manifest()
+    owner = current_owner()
     providers = (manifest.get("providers") or {})
     items = []
     for provider, prov in providers.items():
@@ -67,7 +69,7 @@ def reference_clips_check(regenerate_all: bool = False) -> dict:
             if not str(model.get("status", "")).startswith("active"):
                 continue
             for voice in model.get("voices") or []:
-                items.append(_ensure_ref(provider, model, voice, regenerate_all))
+                items.append(_ensure_ref(provider, model, voice, regenerate_all, owner))
     reused = sum(1 for i in items if i["reused"])
     return {
         "count": len(items),

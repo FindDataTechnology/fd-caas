@@ -356,7 +356,7 @@ def _replay_existing(scoped: str, owner: str, format: str) -> Optional[dict]:
     meta = replay.get("metadata") or {}
     # 重放键含 format：同 slug 不同格式不是同一产物（旧记录无 format 视为兼容）
     if meta.get("format") not in (None, format):
-        delete_asset(replay["id"])
+        delete_asset(replay["id"], owner=owner)
         return None
     if replay.get("stage") != "failed" and rel and (VAAS_ROOT / "downloads" / rel).exists():
         result = {
@@ -370,7 +370,7 @@ def _replay_existing(scoped: str, owner: str, format: str) -> Optional[dict]:
             if url:
                 result["download_url"] = url
         return result
-    delete_asset(replay["id"])
+    delete_asset(replay["id"], owner=owner)
     return None
 
 

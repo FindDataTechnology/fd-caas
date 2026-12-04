@@ -213,7 +213,7 @@ def synthesize(
                             result["download_url"] = url
                     return result
             # stale/failed record: remove and regenerate
-            delete_asset(replay["id"])
+            delete_asset(replay["id"], owner=owner)
 
     # Validate voice against the manifest (defends against upstream silent fallback)
     voice_requested = _validate_voice(provider_actual, voice)

@@ -7,5 +7,6 @@
   "generate_cover": {"render": 0.0},
   "render_video": {"second": 0.0, "render": 0.0},
   "render_still": {"image": 0.0, "render": 0.0},
-  "render_document": {"doc": 0.0, "render": 0.0}
+  "render_document": {"doc": 0.0, "render": 0.0},
+  "source_search": {"source": 0.0}
 }

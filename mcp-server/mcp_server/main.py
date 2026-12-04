@@ -60,9 +60,13 @@ mcp = FastMCP("VAAS")
 
 # ─── Canonical namespaced tools ────────────────────────────────────────────
 # Hosted surface (ADR-0004): the publish plane never ships multi-tenant.
+# reference_clips_check is a maintenance tool: it walks EVERY active voice and
+# would delete/rebuild global reference assets, so it stays on the local/admin
+# (stdio) surface only (fix-reference-clips-hosted-global).
 HOSTED_EXCLUDED = {
     publish_video, publish_article,
     publish_validate_ready, publish_get_config, publish_simulate, publish_record,
+    reference_clips_check,
 }
 
 CANONICAL_TOOLS = [
@@ -198,6 +202,35 @@ LOCAL_COMPUTE_UNITS = {"render"}
 # they now carry a real rate, so the exemption set is empty. Kept as a named constant
 # so a future deferral stays visible and dated instead of silently invisible.
 DEFERRED_ZERO_PRICE_TOOLS: set[str] = set()
+# Explicitly free hosted tools: 0.0 is the decision, not a missing number.
+# source_* lanes call internal fd-* MCP services with no per-call upstream bill.
+EXPLICITLY_FREE_TOOLS: set[str] = {"source_search"}
+
+# Every (tool -> unit_types) the code passes to record_usage. Hosted boot
+# refuses a pricing table that cannot price one of these, so a metered tool
+# can never silently bill 0 (fix-source-search-unpriced).
+METERED_TOOL_UNITS: dict[str, set[str]] = {
+    "generate_voice": {"char"},
+    "generate_image": {"image"},
+    "edit_image": {"image"},
+    "generate_video": {"second"},
+    "generate_video_submit": {"second"},
+    "generate_cover": {"render"},
+    "render_video": {"second"},
+    "render_still": {"render"},
+    "render_document": {"render"},
+    "source_search": {"source"},
+}
+
+
+def _unpriced_metered(pricing: dict) -> list[str]:
+    """Metered tool/unit pairs with no entry in the pricing table."""
+    priced = {k: v for k, v in pricing.items() if not k.startswith("_")}
+    missing = []
+    for tool, units in METERED_TOOL_UNITS.items():
+        quoted = priced.get(tool) if isinstance(priced.get(tool), dict) else {}
+        missing.extend(f"{tool}:{unit}" for unit in sorted(units) if unit not in quoted)
+    return sorted(missing)
 
 
 def _zero_priced_lanes(pricing: dict) -> list[str]:
@@ -215,7 +248,7 @@ def _zero_priced_lanes(pricing: dict) -> list[str]:
     priced = {k: v for k, v in pricing.items() if not k.startswith("_")}
     offenders: list[str] = []
     for tool, units in priced.items():
-        if tool in LOCAL_COMPUTE_TOOLS or tool in DEFERRED_ZERO_PRICE_TOOLS:
+        if tool in LOCAL_COMPUTE_TOOLS or tool in DEFERRED_ZERO_PRICE_TOOLS or tool in EXPLICITLY_FREE_TOOLS:
             continue
         if not isinstance(units, dict):
             continue
@@ -260,6 +293,13 @@ def _load_pricing(strict: bool) -> dict:
                 f"{offenders} — every call would be delivered at our cost and "
                 f"collected as zero. Fill real rates (or add the tool to "
                 f"DEFERRED_ZERO_PRICE_TOOLS with the change that owns its pricing)."
+            )
+        unpriced = _unpriced_metered(doc)
+        if unpriced:
+            raise RuntimeError(
+                f"pricing table {pricing_path} has no rate for metered tools: "
+                f"{unpriced} — usage rows for these tools would total 0. Add the "
+                f"entry (an explicit 0.0 plus EXPLICITLY_FREE_TOOLS if free)."
             )
     return doc
 
@@ -316,7 +356,15 @@ async def download_asset(request: Request) -> JSONResponse:
     target = (DOWNLOADS_DIR / file_path).resolve()
     if not str(target).startswith(str(DOWNLOADS_DIR.resolve())) or not target.is_file():
         return JSONResponse({"error": "asset file missing"}, status_code=404)
-    return FileResponse(target)
+    return FileResponse(
+        target,
+        filename=target.name,
+        headers={
+            # The HMAC URL is short-lived: a shared cache must not outlive it.
+            "Cache-Control": "private, no-store, max-age=0",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @mcp.custom_route("/usage/summary", methods=["GET"])

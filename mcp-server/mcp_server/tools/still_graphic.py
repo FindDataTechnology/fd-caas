@@ -121,7 +121,7 @@ def _replay_or_none(scoped: str, owner: str) -> Optional[dict]:
             if url:
                 result["download_url"] = url
         return result
-    delete_asset(replay["id"])
+    delete_asset(replay["id"], owner=owner)
     return None
 
 

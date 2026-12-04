@@ -35,5 +35,8 @@
   "render_document": {
     "doc": 0.0,
     "render": 0.0
+  },
+  "source_search": {
+    "source": 0.0
   }
 }
