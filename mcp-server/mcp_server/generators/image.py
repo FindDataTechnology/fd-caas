@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Optional
 
 from ..db import insert_content, insert_asset, generate_id, scoped_asset_slug, get_asset
-from ..utils import generate_slug, ensure_directory_rel, get_relative_path, VAAS_ROOT
+from ..utils import (generate_slug, ensure_directory_rel, get_relative_path,
+                    VAAS_ROOT, contain_input)
 from .runtime import finish, prepare, provider_for, run_bridge
 from .errors import classify_upstream_error
 
@@ -91,6 +92,18 @@ def edit(
         )
 
     ctx = prepare("image", {"source": source, "instruction": instruction, "slug": slug})
+    owner = ctx["owner"]
+
+    def _edit_input(ref: str) -> str:
+        """URLs/data URIs pass through; local paths are confined to the owner."""
+        if ref.startswith(("http://", "https://", "data:")):
+            return ref
+        p = Path(ref).expanduser()
+        if not p.is_absolute() and not p.is_file():
+            cand = Path(VAAS_ROOT) / "downloads" / p
+            if cand.is_file():
+                p = cand
+        return str(contain_input(p, owner))
 
     # `source` may be a VAAS asset id, not just a path/URL. Resolve it to a file
     # before the bridge sees it: the bridge only speaks paths and URLs, and an
@@ -98,7 +111,7 @@ def edit(
     # The resolution must happen here (not in the bridge) because only the
     # generator layer knows the ledger and the caller's tenant.
     source_ref = source
-    source_asset = get_asset(source, owner=ctx["owner"]) if _looks_like_asset_id(source) else None
+    source_asset = get_asset(source, owner=owner) if _looks_like_asset_id(source) else None
     if source_asset:
         rel = source_asset.get("file_path") or ""
         abs_path = Path(VAAS_ROOT) / "downloads" / rel if rel else None
@@ -108,18 +121,29 @@ def edit(
                 f"(file_path={rel!r}) — cannot use it as an edit source"
             )
         source_ref = str(abs_path)
-    references = [
-        str((Path(VAAS_ROOT) / "downloads" / (get_asset(r, owner=ctx["owner"]) or {}).get("file_path", "")))
-        if _looks_like_asset_id(r) and get_asset(r, owner=ctx["owner"]) else r
-        for r in (references or [])
-    ]
+    else:
+        source_ref = _edit_input(source)
+
+    def _edit_reference(r: str) -> str:
+        if _looks_like_asset_id(r):
+            asset = get_asset(r, owner=owner)
+            rel = (asset or {}).get("file_path") or ""
+            # Ledger ownership already scopes an asset reference; a bare id with
+            # no row keeps the historical pass-through.
+            return str(Path(VAAS_ROOT) / "downloads" / rel) if rel else r
+        return _edit_input(r)
+
+    references = [_edit_reference(r) for r in (references or [])]
+    if mask:
+        mask = _edit_input(mask)
 
     if not slug:
         prefix = instruction[:20].lower().replace(" ", "-")
         prefix = "".join(c for c in prefix if c.isalnum() or c == "-")
         slug = generate_slug((prefix or "edit") + "-edit")
 
-    output_dir = ensure_directory_rel("images", slug)
+    disk_slug = scoped_asset_slug(slug, owner)
+    output_dir = ensure_directory_rel("images", disk_slug)
     output_path = output_dir / f"{slug}_00.png"
 
     cmd = [
@@ -163,7 +187,7 @@ def edit(
         dst_path = output_dir / f"{slug}_{i:02d}.{actual_format}"
         if src_path and src_path != dst_path and src_path.exists():
             src_path.rename(dst_path)
-        produced.append(get_relative_path("images", slug, dst_path.name))
+        produced.append(get_relative_path("images", disk_slug, dst_path.name))
 
     rel_path = produced[0]
 

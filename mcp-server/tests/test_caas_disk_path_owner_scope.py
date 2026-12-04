@@ -98,3 +98,32 @@ def test_same_owner_replay_is_idempotent(monkeypatch, downloads):
     b = vmod.generate(prompt="p", slug="hero", wait=True)
     assert a["file_path"] == b["file_path"]
     assert (downloads / a["file_path"]).read_bytes() == b"VID-alice"
+
+
+def test_same_slug_image_edits_do_not_collide(monkeypatch, downloads, tmp_path):
+    """edit() must use the scoped slug for disk, like generate()."""
+    import mcp_server.generators.image as imod
+    import mcp_server.registry as reg
+    owner = {"v": "alice"}
+    monkeypatch.setattr(imod, "prepare",
+                        lambda *a, **k: {"owner": owner["v"],
+                                         "resolved": {"source": "env"}, "env": {}})
+    monkeypatch.setattr(reg, "get_generator", lambda t, n: {"provider": "grok", "model": "m"})
+    monkeypatch.setattr(imod, "finish", lambda *a, **k: {})
+
+    def fake(cmd, ctx, timeout_s=None):
+        out = Path(cmd[cmd.index("--output") + 1])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"EDIT-" + ctx["owner"].encode())
+        return json.dumps({"images": [{"local_path": str(out), "format": "png"}],
+                           "model": "m"})
+    monkeypatch.setattr(imod, "run_bridge", fake)
+
+    owner["v"] = "alice"
+    a = imod.edit(source="data:image/png;base64,AAAA", instruction="x", slug="hero")
+    owner["v"] = "bob"
+    b = imod.edit(source="data:image/png;base64,AAAA", instruction="x", slug="hero")
+
+    assert a["file_paths"][0] != b["file_paths"][0], "edit shared one disk path"
+    assert (downloads / a["file_paths"][0]).read_bytes() == b"EDIT-alice"
+    assert (downloads / b["file_paths"][0]).read_bytes() == b"EDIT-bob"

@@ -29,7 +29,8 @@ import subprocess
 from pathlib import Path
 from typing import Optional, TypedDict
 
-from ...utils import DOWNLOADS_DIR, VAAS_ROOT
+from ...hosting import current_owner
+from ...utils import DOWNLOADS_DIR, VAAS_ROOT, contain_input
 
 FPS_DEFAULT = 30
 TAIL_PAD_FRAMES_DEFAULT = 15  # type.json defaults.tailPad 缺省值
@@ -155,15 +156,17 @@ def _sentences_with_timings(text: str, duration_s: float) -> list[Sentence]:
 
 def _resolve_file(p: str) -> Path:
     """与 render._resolve_input_file 同一信任级别：绝对直用，相对按序试
-    （原样 → downloads/ 相对 → VAAS_ROOT 相对）。"""
+    （原样 → downloads/ 相对 → VAAS_ROOT 相对）。
+    租户身份下结果必须落在自己的 downloads 作用域（contain_input）。"""
     path = Path(p).expanduser()
-    if path.is_absolute():
-        return path
-    for base in (None, DOWNLOADS_DIR, VAAS_ROOT):
-        cand = path if base is None else base / path
-        if cand.is_file():
-            return cand
-    return path
+    resolved = path
+    if not path.is_absolute():
+        for base in (None, DOWNLOADS_DIR, VAAS_ROOT):
+            cand = path if base is None else base / path
+            if cand.is_file():
+                resolved = cand
+                break
+    return contain_input(resolved, current_owner())
 
 
 def _ffprobe_seconds(path: Path) -> Optional[float]:

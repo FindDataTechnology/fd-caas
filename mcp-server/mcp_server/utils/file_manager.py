@@ -41,7 +41,7 @@ def contain_input(path, owner) -> Path:
     if not resolved.is_relative_to(root):
         raise ValueError("invalid_input: input file is outside the tenant workspace")
     rel = resolved.relative_to(root)
-    prefix = f"{owner[:40]}--"
+    prefix = f"{owner}--"
     if not any(part.startswith(prefix) for part in rel.parts[:-1]):
         raise ValueError("invalid_input: input file is not owned by the caller")
     return resolved

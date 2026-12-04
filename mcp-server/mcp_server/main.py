@@ -156,7 +156,7 @@ def gc_expired_artifacts(now: float | None = None, ttl_days: int = ARTIFACT_TTL_
                 owner = row["owner"]
                 scoped_prefix = (
                     None if owner in (None, "", SERVICE_OWNER)
-                    else f"{owner[:40]}--"
+                    else f"{owner}--"
                 )
                 # Shared resource dirs (seed BGM library) and the downloads
                 # root hold more than this one asset — never rmtree them.

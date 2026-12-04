@@ -28,7 +28,7 @@ def scoped_asset_slug(slug: str, owner: str) -> str:
     """
     if owner in (None, "", SERVICE_OWNER):
         return slug
-    return f"{owner[:40]}--{slug}"
+    return f"{owner}--{slug}"
 
 
 def generate_id() -> str:
