@@ -1303,7 +1303,8 @@ async function main() {
       `[vaas-render-plane] listening on ${cfg.bind}:${cfg.port} · engine=${ENGINE_PKG}@${engine.version} · chrome=${engine.chrome || 'unresolved'} · workers=${cfg.maxConcurrency} · workdir=${cfg.workdir}`,
     );
     if (engine.doctor) {
-      const failed = engine.doctor.checks.filter((c) => !c.ok).map((c) => c.name);
+      const checks = engine.doctor.checks || [];
+      const failed = checks.filter((c) => !c.ok).map((c) => c.name);
       console.log(`[vaas-render-plane] doctor=${engine.doctor.ok ? 'ok' : 'degraded'}${failed.length ? ` · failed: ${failed.join(',')}` : ''}`);
     }
   });
