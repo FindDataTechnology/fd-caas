@@ -43,6 +43,8 @@ const cfg = {
   // 资产目录总量上限与未引用资产 TTL：不设上限时持续 PUT 不同 sha 可涨满磁盘。
   assetQuotaBytes: intEnv('VAAS_RENDER_ASSET_QUOTA_BYTES', 8 * 1024 * 1024 * 1024),
   assetTtlH: Math.max(1, intEnv('VAAS_RENDER_ASSET_TTL_H', 168)),
+  // 中断上传残留（.tmp/.part）的宽松回收 TTL：与 gc-assets.mjs 同口径。
+  tmpTtlH: Math.max(1, intEnv('VAAS_RENDER_TMP_TTL_H', 24)),
   maxBodyBytes: intEnv('VAAS_RENDER_MAX_BODY_BYTES', 32 * 1024 * 1024),
   cacheMaxBytes: intEnv('VAAS_RENDER_CACHE_MAX_BYTES', 128 * 1024 * 1024),
   cacheMaxEntries: intEnv('VAAS_RENDER_CACHE_MAX_ENTRIES', 8),
@@ -73,6 +75,8 @@ const BITRATE_RE = /^\d+[kKmM]$/;
 const FORMATS = new Set(['mp4', 'webm', 'mov', 'gif', 'png-sequence', 'hls']);
 const DIR_FORMATS = new Set(['png-sequence', 'hls']);
 const SHA256_RE = /^[0-9a-f]{64}$/;
+// 中断上传临时文件：<sha>.<pid>.<hex>.tmp 或 .part。
+const ASSET_TMP_RE = /^[0-9a-f]{64}\.\d+\.[0-9a-f]+\.(?:tmp|part)$/;
 const MIME = {
   mp4: 'video/mp4',
   webm: 'video/webm',
@@ -719,14 +723,28 @@ function killGroup(pid, sig) {
 // ── 资产目录配额 / TTL / 引用保护 ────────────────────────────────────────────
 const activeAssetRefs = new Map(); // sha -> active job count
 
-// GC 是独立进程（宿主/容器内），看不到内存引用表；落一份 pin 清单供其删除前查。
-const ASSET_PINS = path.join(ASSET_DIR, '.pinned');
+// GC 是独立进程（宿主/容器内），看不到内存引用表；每个 server 实例落一份自己的 pin 清单，
+// GC 读所有实例文件的并集。分文件避免多实例整表覆写、后写者胜。
+const INSTANCE_ID = String(process.env.VAAS_RENDER_INSTANCE_ID || process.pid).replace(/[^A-Za-z0-9_.-]/g, '_');
+const ASSET_PINS = path.join(ASSET_DIR, `.pinned.${INSTANCE_ID}`);
+const PIN_UNTRUSTED = path.join(ASSET_DIR, '.pinned.untrusted');
+// 心跳重写 pin（即使引用未变），GC 用 mtime 判断清单是否陈旧。与 gc-assets.mjs 同 env。
+const PIN_HEARTBEAT_MS = Math.max(1, intEnv('VAAS_RENDER_PIN_HEARTBEAT_S', 300)) * 1000;
+let pinPersistFailures = 0;
 function persistAssetRefs() {
   try {
-    const tmp = `${ASSET_PINS}.${process.pid}.tmp`;
+    const tmp = `${ASSET_PINS}.tmp`;
     fs.writeFileSync(tmp, [...activeAssetRefs.keys()].join('\n'));
     fs.renameSync(tmp, ASSET_PINS);
-  } catch { /* 目录未就绪：GC 读不到 pins 即不删，保守 */ }
+    try { fs.unlinkSync(PIN_UNTRUSTED); } catch { /* 没有哨兵即正常 */ }
+  } catch (err) {
+    pinPersistFailures += 1;
+    console.error(`[render-plane] pin persist failed (${pinPersistFailures}): ${err.message}`);
+    // 写失败时旧清单缺新引用。留下不可信哨兵让 GC 整体拒删（fail-safe），
+    // 下次写成功再清掉；哨兵也写不进时至少删掉本实例陈旧清单。
+    try { fs.writeFileSync(PIN_UNTRUSTED, `instance=${INSTANCE_ID} exit=${process.pid}`); } catch { /* 盘满等 */ }
+    try { fs.unlinkSync(ASSET_PINS); } catch { /* 无旧文件 */ }
+  }
 }
 
 export function markAssetRef(sha) {
@@ -743,14 +761,16 @@ export function releaseAssetRef(sha) {
 
 function assetEntriesOnDisk() {
   try {
-    return fs
-      .readdirSync(ASSET_DIR)
-      .filter((n) => SHA256_RE.test(n))
-      .map((n) => {
-        const p = path.join(ASSET_DIR, n);
+    const entries = [];
+    for (const n of fs.readdirSync(ASSET_DIR)) {
+      if (!SHA256_RE.test(n)) continue;
+      const p = path.join(ASSET_DIR, n);
+      try {
         const st = fs.statSync(p);
-        return { sha: n, path: p, bytes: st.size, mtimeMs: st.mtimeMs };
-      });
+        entries.push({ sha: n, path: p, bytes: st.size, mtimeMs: st.mtimeMs });
+      } catch { /* 并发删除，跳过 */ }
+    }
+    return entries;
   } catch {
     return [];
   }
@@ -770,6 +790,17 @@ export function sweepAssets(now = nowMs()) {
     if (now - f.mtimeMs < ttlMs) continue;
     try { fs.unlinkSync(f.path); removed += 1; } catch { /* 已被并发删掉 */ }
   }
+  // 中断上传残留（.tmp/.part）不是资产、不受 pin 保护；宽松 TTL 防误删慢速上传。
+  const tmpCutoff = now - cfg.tmpTtlH * 3600_000;
+  try {
+    for (const n of fs.readdirSync(ASSET_DIR)) {
+      if (!ASSET_TMP_RE.test(n)) continue;
+      const p = path.join(ASSET_DIR, n);
+      try {
+        if (fs.statSync(p).mtimeMs < tmpCutoff) { fs.unlinkSync(p); removed += 1; }
+      } catch { /* 并发删除，跳过 */ }
+    }
+  } catch { /* 目录读不到，跳过 */ }
   return removed;
 }
 
@@ -897,6 +928,7 @@ function healthz() {
       checks: summary,
     },
     cache: { enabled: cache.enabled(), entries: cache.size, bytes: cache.bytes },
+    pins: { persist_failures: pinPersistFailures },
     limits: {
       timeout_s: cfg.timeoutS,
       queue_max: cfg.queueMax,
@@ -1342,6 +1374,8 @@ async function route(req, res) {
 async function main() {
   await fsp.mkdir(ASSET_DIR, { recursive: true });
   await fsp.mkdir(JOB_DIR, { recursive: true });
+  persistAssetRefs();
+  setInterval(persistAssetRefs, PIN_HEARTBEAT_MS).unref();
   const swept = sweepAssets();
   if (swept) console.log(`[vaas-render-plane] swept ${swept} expired asset(s)`);
   engine = detectEngine();

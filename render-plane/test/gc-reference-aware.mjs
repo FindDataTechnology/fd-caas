@@ -31,10 +31,11 @@ process.env.VAAS_RENDER_WORKDIR = wd;
 const mod = await import(pathToFileURL(SERVER).href);
 try {
   const a = sha("pinned");
+  const pinFile = path.join(assets, `.pinned.${process.pid}`);
   mod.markAssetRef(a);
-  check("markAssetRef persists pin list", fs.readFileSync(path.join(assets, ".pinned"), "utf8").includes(a));
+  check("markAssetRef persists pin list", fs.readFileSync(pinFile, "utf8").includes(a));
   mod.releaseAssetRef(a);
-  check("releaseAssetRef clears pin list", fs.readFileSync(path.join(assets, ".pinned"), "utf8").trim() === "");
+  check("releaseAssetRef clears pin list", fs.readFileSync(pinFile, "utf8").trim() === "");
 
   const stale = path.join(assets, a);
   fs.writeFileSync(stale, "x");

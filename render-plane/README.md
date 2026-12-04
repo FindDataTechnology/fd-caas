@@ -93,9 +93,9 @@ networks:
 - 资产目录有界：`VAAS_RENDER_ASSET_QUOTA_BYTES`（默认 8 GiB）超限时淘汰最旧的未引用资产，
   被活动**或排队中**作业引用的不淘汰（入队即 pin）；`VAAS_RENDER_ASSET_TTL_H`（默认 168h）
   清理过期未引用资产。
-  `deploy/gc.sh` 也按同一 TTL 清理并报告资产占用。shell GC 看不到内存引用表：
-  TTL 按文件年龄，超龄且仍在跑的异常长作业其资产会被删（默认 7 天，接受该风险；
-  server 内的 sweep/evict 有引用保护）。
+  `deploy/gc-assets.mjs` 读每个 server 实例的 `<assets>/.pinned.<instanceId>` 并集，超龄且未引用才删；
+  pin 缺失/写失败/陈旧（超过 3×`VAAS_RENDER_PIN_HEARTBEAT_S`，默认 300s）一律不删。
+  中断上传的 `.tmp`/`.part` 残留超过 `VAAS_RENDER_TMP_TTL_H`（默认 24h）回收。
 
 ## 容量
 

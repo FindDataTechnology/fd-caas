@@ -1,0 +1,29 @@
+# Tasks: harden-gc-pin-persistence
+
+## tasks
+
+### T1 pin 落盘加固
+
+- [x] T1.1 `server.mjs`：`persistAssetRefs` 写每实例文件 `.pinned.<instanceId>`（`VAAS_RENDER_INSTANCE_ID` 优先，缺省 pid）；失败时记 `console.error`、累加 `pins.persist_failures`（进 `/healthz`）、写 `.pinned.untrusted` 哨兵。验证：`gc-pin-hardening` 写失败夹具断言哨兵存在且 GC 拒删。
+- [x] T1.2 `server.mjs`：启动时写一次 pin，并每 `VAAS_RENDER_PIN_HEARTBEAT_S`（默认 300s）心跳重写。验证：`/healthz` 暴露 `pins.persist_failures`。
+
+### T2 GC fail-safe 与并发
+
+- [x] T2.1 `gc-assets.mjs`：并集读取所有 `.pinned*` 实例文件；哨兵、`.pinned*.tmp`、mtime 超 3 心跳任一命中即 `ok:false` 不删。验证：陈旧 pin 夹具拒删。
+- [x] T2.2 `gc-assets.mjs`：`unlink` 前重读并集 pin，命中新 pin 跳过。验证：`beforeUnlink` 注入 pin 后资产保留。
+- [x] T2.3 `gc-assets.mjs`：逐项 `statSync` 包 try 跳过、`readdir` 失败不删。验证：悬空链接夹具不中断扫描。
+
+### T3 临时残留与 TTL 口径
+
+- [x] T3.1 `gc-assets.mjs` 与 `server.mjs` 回收超龄 `<sha>.<pid>.<hex>.{tmp,part}`，TTL 取 `VAAS_RENDER_TMP_TTL_H`（默认 24h）。验证：超龄 tmp/part 删除、新鲜保留。
+- [x] T3.2 统一 TTL 解析：`TTL=0` 两侧都按 1h 下限。验证：90 分钟龄资产在 `TTL=0` 下被删。
+
+### T4 自证与接线
+
+- [x] T4.1 新增 `render-plane/test/gc-pin-hardening.mjs`，接入 `render-plane/package.json` 与 `.github/workflows/ci.yml`；更新 `gc-reference-aware.mjs` 适配每实例 pin 文件。
+- [x] T4.2 RED 对照：旧 GC 在 `TTL=0` 夹具 `removed:0`、陈旧 pin 夹具 `removed:1`；旧 server 双实例 `.pinned` 只剩后者。证据记入 design.md。
+
+### T5 验收
+
+- [x] T5.1 `node render-plane/test/gc-reference-aware.mjs && node render-plane/test/gc-pin-hardening.mjs && node render-plane/test/asset-quota.mjs && node render-plane/test/asset-queue-pin.mjs` 全绿。
+- [x] T5.2 `openspec validate harden-gc-pin-persistence --strict` 通过；归档。

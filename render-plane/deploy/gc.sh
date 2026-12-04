@@ -7,9 +7,9 @@ ts(){ date -u +%Y-%m-%dT%H:%M:%SZ; }
 before=$(df -h / | awk 'NR==2{print $5"/"$4}')
 docker container prune -f >/dev/null 2>&1 || true
 docker image prune -a -f --filter "until=168h" >>"$LOG" 2>&1 || true
-# 资产 TTL 回收必须引用感知：引用表（含排队 pin）在 server 进程内存，由 server 写
-# <assets>/.pinned。在容器内跑 gc-assets.mjs 删超龄资产，被引用的一律保留；
-# 容器不在或读不到 pins 时不删（保守），绝不再按文件年龄盲删。
+# 资产 TTL 回收必须引用感知：引用表（含排队 pin）在 server 进程内存，由每个 server 实例写
+# <assets>/.pinned.<instanceId>。在容器内跑 gc-assets.mjs 读所有实例 pin 的并集，删超龄资产，
+# 被引用的一律保留；容器不在、pin 状态缺失/不可信时不删（保守），绝不再按文件年龄盲删。
 if docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -q true; then
   asset="$(docker exec "$NAME" node /app/gc-assets.mjs 2>/dev/null || echo '{"ok":false,"reason":"exec-failed"}')"
 else
