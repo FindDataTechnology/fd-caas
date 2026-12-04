@@ -10,6 +10,7 @@
 //   PROBE_SKIP_RENDER=1           跳过真实出片（配 fixture 用）
 //   PROBE_RENDER_FIXTURE=empty|http500  模拟出片失败
 const BASE = process.env.PROBE_RENDER_URL || "http://localhost:8099";
+const TOKEN = process.env.VAAS_RENDER_TOKEN || ""; // 渲染面要求共享 token（commit ded0b74）
 const GATE = ["Disk", "Chrome", "Version"]; // 必须 ok 的自检项（可选出片特性不在此列）
 
 function die(code, reason) { process.stderr.write(reason + "\n"); process.exit(code); }
@@ -36,7 +37,8 @@ async function tinyRender() {
   let r;
   try {
     r = await fetch(BASE + "/v1/render", {
-      method: "POST", headers: { "content-type": "application/json" },
+      method: "POST",
+      headers: { "content-type": "application/json", ...(TOKEN ? { authorization: "Bearer " + TOKEN } : {}) },
       body: JSON.stringify({ job_id: "probe-" + Date.now(), fps: 5, format: "mp4",
         composition: { html, assets: [] } }),
       signal: AbortSignal.timeout(60000),

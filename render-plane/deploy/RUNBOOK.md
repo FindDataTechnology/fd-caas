@@ -1,7 +1,13 @@
 # 渲染面运维 Runbook（change harden-render-plane-ops）
 
 渲染面 = cheap9(`100.64.0.17`) 宿主 docker 容器 `vaas-render`，自建网 `vaas-net`，
-无宿主端口（VAAS 用 `http://vaas-render:8099`）。镜像 `ccr…/yizuo/vaas-render-plane:sha-*`。
+端口只发布到 tailnet 地址 `100.64.0.17:8099`（容器内 `VAAS_RENDER_BIND=0.0.0.0` 供
+`vaas-wanxing` 经 `http://vaas-render:8099` 与 k8s 健康告警经 tailnet 访问；**不再**
+`-p 8099:8099` 全网卡暴露）。镜像 `ccr…/yizuo/vaas-render-plane:sha-*`。
+
+**共享 token**：`/v1/render`、资产写、debug 端点要求 `VAAS_RENDER_TOKEN`，未设则 fail
+closed 503。token 存宿主 root-only 文件 `/opt/vaas-stack/render-token.txt`（600），滚版时经
+`RENDER_TOKEN_FILE` 注入；调用方 `vaas-wanxing` 用同一个值（`VAAS_RENDER_TOKEN`）。
 
 ## 每日自检（已自动化）
 - `render-probe.timer`（09:20）：读 `/healthz` doctor( Disk/Chrome/engine ) + 一次极小真实出片。
@@ -16,8 +22,8 @@ sudo /opt/fd/render-gc/gc.sh                    # GC，看 /var/log/render-gc.lo
 
 ## 升级引擎（确定性门 + 可回滚）
 ```
-/opt/fd/render-gate/gate.sh ccr.ccs.tencentyun.com/yizuo/vaas-render-plane:sha-<new>  # 双渲比字节，必须 PASS
-/opt/fd/render-plane/roll.sh   ccr.ccs.tencentyun.com/yizuo/vaas-render-plane:sha-<new> # 记旧 tag→起新→健康检查→失败自动回滚
+/opt/fd/render-gate/gate.sh ccr.ccs.tencentyun.com/yizuo/vaas-render-plane:sha-<new>  # 双渲比字节，必须 PASS（读 RENDER_TOKEN_FILE）
+/opt/fd/render-plane/roll.sh   ccr.ccs.tencentyun.com/yizuo/vaas-render-plane:sha-<new> # 记旧 tag→起新→健康检查→失败自动回滚（RENDER_TOKEN_FILE + RENDER_PUBLISH_ADDR=100.64.0.17）
 ```
 
 ## 回滚
