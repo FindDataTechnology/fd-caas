@@ -9,7 +9,9 @@ ts(){ date -u +%Y-%m-%dT%H:%M:%SZ; }
 before=$(df -h / | awk 'NR==2{print $5"/"$4}')
 docker container prune -f >/dev/null 2>&1 || true
 docker image prune -a -f --filter "until=168h" >>"$LOG" 2>&1 || true
-# 超龄资产：渲染单作业硬超时 600s << TTL，故 7 天前的文件不可能仍被作业引用。
+# 超龄资产：TTL 按**文件年龄**，不是作业年龄。server 内 sweep/evict 有活动引用保护，
+# shell 这边看不到内存里的引用表；一个跨过 TTL 仍在跑的作业（远超默认 600s 超时）
+# 其资产可能被这里删掉。接受该风险：TTL 默认 7 天，属异常长作业。
 asset_before="0B/0"; asset_after="0B/0"
 if [ -d "$ASSET_DIR" ]; then
   asset_before="$(du -sh "$ASSET_DIR" 2>/dev/null | awk '{print $1}')/$(find "$ASSET_DIR" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')"
