@@ -34,6 +34,9 @@ function segdirs() {
 
 const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rp-root-"));
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rp-out-"));
+const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "rp-outside-"));
+const linkDir = path.join(outDir, "link-out");
+fs.symlinkSync(outsideDir, linkDir, "dir");
 const port = await freePort();
 let stdout = "";
 const child = spawn(process.execPath, [SERVER], {
@@ -45,6 +48,7 @@ const child = spawn(process.execPath, [SERVER], {
     RENDER_PAGE_OUT_DIR: outDir,
     LEMO_ROOT: rootDir,
     RENDER_PAGE_WORKER: path.join(HERE, "fake-render-seg.mjs"),
+    RENDER_PAGE_MAX_BODY_BYTES: "4096",
     FFMPEG: path.join(HERE, "fake-ffmpeg.mjs"),
     FFPROBE: path.join(HERE, "fake-ffprobe.mjs"),
   },
@@ -87,6 +91,19 @@ try {
   const badStyle = await post({ style: "../evil", dur: 1, workers: 1 });
   check("non-whitelisted style is 400", badStyle.status === 400, `got ${badStyle.status}`);
 
+  const symOut = path.join(linkDir, `symlink-escape-${process.pid}.mp4`);
+  const sym = await post({ style: "whiteboard", root: rootDir, out: symOut, dur: 1, workers: 1 });
+  check("out through a symlinked dir outside the base is 400", sym.status === 400, `got ${sym.status}`);
+  check("symlink target was not written", !fs.existsSync(path.join(outsideDir, path.basename(symOut))));
+
+  const big = await fetch(`http://127.0.0.1:${port}/v1/render-page`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ style: "whiteboard", pad: "x".repeat(8192) }),
+  });
+  check("oversized body is 413", big.status === 413, `got ${big.status}`);
+  try { await big.arrayBuffer(); } catch { /* connection closed on overflow */ }
+
   const ok = await post({ style: "whiteboard", root: rootDir, out: validOut, dur: 1, workers: 1 });
   check("valid request succeeds", ok.status === 200 && ok.body.ok === true, JSON.stringify(ok.body));
   check("valid output is the confined path", ok.body.out === validOut, ok.body.out);
@@ -101,6 +118,7 @@ try {
   for (const f of [outsideOut, validOut]) { try { fs.rmSync(f, { force: true }); } catch {} }
   fs.rmSync(rootDir, { recursive: true, force: true });
   fs.rmSync(outDir, { recursive: true, force: true });
+  fs.rmSync(outsideDir, { recursive: true, force: true });
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1); }

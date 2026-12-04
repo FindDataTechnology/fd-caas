@@ -22,6 +22,8 @@ GET /_health -> {"ok":true,"checks":{...},"active":0,"outputs":0}
   `X-Render-Token`）；服务端未配置 token 时 fail closed（503）。
 - `root` 必须落在 `RENDER_PAGE_ROOT_BASE`（默认 `LEMO_ROOT` 或 `/tmp/lemo`）内；
   `out` 必须落在 `RENDER_PAGE_OUT_DIR`（默认 `/tmp`）内，越界/绝对路径逃逸一律 400。
+  两者按 `fs.realpathSync` 校验：父目录或已有目标文件是指向外部的符号链接也会被拒。
+- 请求体上限 `RENDER_PAGE_MAX_BODY_BYTES`（默认 1 MiB），超出返回 413。
 - `style` 只允许 `[A-Za-z0-9_-]{1,64}`。
 - `RENDER_PAGE_BIND` 默认 `127.0.0.1`，对外走反代/内网地址。
 - 分段目录在 `finally` 里无条件清理，成功失败都无残留。

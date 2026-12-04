@@ -91,8 +91,11 @@ networks:
 - 并发信号量（默认 1）+ 有界队列（默认 32）+ 硬超时（默认 600s，杀进程组）
 - 失败/超时零残留（tmpdir 清理，无部分产物）
 - 资产目录有界：`VAAS_RENDER_ASSET_QUOTA_BYTES`（默认 8 GiB）超限时淘汰最旧的未引用资产，
-  被活动作业引用的不淘汰；`VAAS_RENDER_ASSET_TTL_H`（默认 168h）清理过期未引用资产。
-  `deploy/gc.sh` 也按同一 TTL 清理并报告资产占用。
+  被活动**或排队中**作业引用的不淘汰（入队即 pin）；`VAAS_RENDER_ASSET_TTL_H`（默认 168h）
+  清理过期未引用资产。
+  `deploy/gc.sh` 也按同一 TTL 清理并报告资产占用。shell GC 看不到内存引用表：
+  TTL 按文件年龄，超龄且仍在跑的异常长作业其资产会被删（默认 7 天，接受该风险；
+  server 内的 sweep/evict 有引用保护）。
 
 ## 容量
 

@@ -1013,9 +1013,14 @@ async function handleRender(req, res) {
     return;
   }
 
+  // 入队即 pin：排在 sem.acquire() 之前的作业，其素材已不能承受配额淘汰，
+  // 否则排队窗口内的一次 PUT 会驱逐它、作业起来后 placeAssets 报 vanished。
+  const refShas = [...new Set(assetEntries.map((a) => a.sha256))];
+  for (const s of refShas) markAssetRef(s);
   try {
     await sem.acquire();
   } catch (err) {
+    for (const s of refShas) releaseAssetRef(s);
     json(res, 429, {
       error: 'render queue full',
       phase: 'queue',
@@ -1042,8 +1047,6 @@ async function handleRender(req, res) {
   }
 
   stats.active += 1;
-  const refShas = [...new Set(assetEntries.map((a) => a.sha256))];
-  for (const s of refShas) markAssetRef(s);
   const startedAt = nowMs();
   let jobDir = null;
   let artifactPath = null;

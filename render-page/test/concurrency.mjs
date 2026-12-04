@@ -37,6 +37,7 @@ async function startServer() {
       RENDER_PAGE_PORT: String(port),
       RENDER_PAGE_TOKEN: "concurrency-token",
       RENDER_PAGE_OUT_DIR: os.tmpdir(),
+      RENDER_PAGE_ROOT_BASE: os.tmpdir(),
       RENDER_PAGE_WORKER: path.join(HERE, "fake-render-seg.mjs"),
       FFMPEG: path.join(HERE, "fake-ffmpeg.mjs"),
       FFPROBE: path.join(HERE, "fake-ffprobe.mjs"),
