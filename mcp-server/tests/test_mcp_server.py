@@ -368,7 +368,7 @@ class TestGenerationJobs:
         dl = database.DB_PATH.parent  # throwaway tree
         def fake_run_bridge(cmd, ctx):
             assert "--status" in cmd and "tid-3" in cmd
-            out = tmp_path / "fake.mp4"
+            out = tmp_path / "pollwin.mp4"
             out.write_bytes(b"vv")
             return __import__("json").dumps({
                 "ok": True, "status": "succeeded", "local_path": str(out),
@@ -376,6 +376,7 @@ class TestGenerationJobs:
             })
         monkeypatch.setattr(vmod, "run_bridge", fake_run_bridge)
         monkeypatch.setattr(vmod, "ensure_directory_rel", lambda *a, **k: tmp_path)
+        monkeypatch.setattr(vmod, "_probe_video_seconds", lambda p: 3.0)
         view = vmod.poll(job_id, owner="alice")
         assert view["status"] == "succeeded" and view["asset_id"]
         from mcp_server.db import get_asset

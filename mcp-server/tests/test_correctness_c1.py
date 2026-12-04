@@ -232,7 +232,7 @@ class TestVideoPollSemantics:
         # row is in the owner-scoped slug domain
         assert get_asset(view["asset_id"], owner="alice")["slug"].startswith("alice--")
 
-    def test_no_artifact_bills_zero_with_warning(self, monkeypatch, tmp_path):
+    def test_no_artifact_is_failed_not_green(self, monkeypatch, tmp_path):
         vmod = self._patch_dirs(monkeypatch, tmp_path)
         job_id = insert_job(owner="alice", kind="video", provider_task_id="tid-z1", slug="z1")
 
@@ -241,11 +241,13 @@ class TestVideoPollSemantics:
                                "video_url": "https://cdn/v.mp4"})
         monkeypatch.setattr(vmod, "run_bridge", fake)
         view = vmod.poll(job_id, owner="alice")
-        assert view["duration_sec"] is None
-        assert any("billed 0" in w for w in view.get("warnings", []))
+        # (fix-caas-video-success-without-artifact) no landed artifact ⇒ failed,
+        # never a succeeded job with an asset the caller cannot download.
+        assert view["status"] == "failed"
+        assert view.get("asset_id") is None, "failed job must not hand out an asset"
         from mcp_server.db import usage_summary
         rows = [r for r in usage_summary(owner=None) if r["tool"] == "generate_video_submit"]
-        assert rows and rows[0]["units"] == 0.0  # never the fabricated 5
+        assert rows == []
 
 
 class TestToolLevelOwnerScoping:

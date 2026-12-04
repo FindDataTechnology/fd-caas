@@ -351,17 +351,24 @@ def poll(job_id: str, owner: Optional[str] = None) -> dict:
 
     status = output.get("status")
     if status in ("succeeded", "completed", "success", "done"):
-        asset_id = generate_id()
         rel = get_relative_path("videos", slug, f"{slug}.mp4") if output.get("local_path") else ""
         # Bill measured seconds from the downloaded artifact, never the
         # hardcoded 5s or the upstream self-report.
         measured = _probe_video_seconds(output_path) if rel else None
-        duration_source = "measured" if measured else "unavailable"
+        # "succeeded" upstream is not enough: the artifact must actually have
+        # landed, be non-empty, and be probeable. Otherwise we would hand the
+        # caller an asset_id whose signed URL 404s.
+        if not rel or not output_path.is_file() or output_path.stat().st_size == 0 \
+                or measured is None:
+            update_job(job_id, status="failed",
+                       error="artifact_missing: upstream reported success but the "
+                             "video file is missing, empty, or unreadable")
+            return _job_view(get_job(job_id, owner=owner))
+        duration_source = "measured"
         metadata = {"provider_task_id": job["provider_task_id"],
-                    "video_url": output.get("video_url")}
-        if measured is not None:
-            metadata["duration_sec"] = measured
-            metadata["duration_source"] = duration_source
+                    "video_url": output.get("video_url"),
+                    "duration_sec": measured,
+                    "duration_source": duration_source}
         # 幂等落账：调用方给的 slug 是**确定性**的（剧创的 `jc-i2v-<场>-<镜>`），
         # 同一个 slug 第二次出现是正常的（重放 / 同镜重生成），不是错误。
         # 用 insert_content 会让 `UNIQUE constraint failed: assets.slug` 冒到轮询
@@ -379,15 +386,10 @@ def poll(job_id: str, owner: Optional[str] = None) -> dict:
             metadata["replayed"] = True
             metadata["requested_new_asset_id"] = generate_id()
         update_job(job_id, status="succeeded", asset_id=asset_id)
-        # No measured seconds => no billable artifact landed: bill 0 and say
-        # so. The old hard-coded 5s is gone (never bill a claimed duration).
-        billed = float(measured) if measured is not None else 0.0
         extras = finish(ctx, "generate_video_submit", ctx["resolved"].get("provider") or "volcengine",
-                        None, billed, "second", asset_id)
+                        None, float(measured), "second", asset_id)
         view = _job_view(get_job(job_id, owner=owner))
         view.update({"asset_id": asset_id, "duration_sec": measured, **extras})
-        if measured is None:
-            view["warnings"] = ["duration could not be measured (no artifact landed); billed 0 seconds"]
         return view
     if status in ("failed", "error", "cancelled"):
         update_job(job_id, status="failed",
