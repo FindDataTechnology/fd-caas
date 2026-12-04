@@ -46,12 +46,12 @@ def asset_for_slug(conn, slug: str):
 
 
 def _idem_key(artifact_id: str, platform: str, recipient: str | None) -> str:
-    """幂等键 = artifact + 平台 + 收件方：同成品发不同平台/收件方各自留一行。"""
-    return f"{artifact_id}::{platform}::{recipient or ''}"
+    """留痕键：artifact 原值（DB 的投递身份是 asset+platform+recipient）。"""
+    return artifact_id
 
 
 def lookup(conn, artifact_id: str) -> list[sqlite3.Row]:
-    """按 artifact id 回查投递行（新键为 artifact::platform::recipient，兼容旧纯 artifact）。"""
+    """按 artifact id 回查投递行；兼容曾写入的 artifact::platform::recipient。"""
     escaped = artifact_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return conn.execute(
         """SELECT d.id, d.platform, d.recipient, d.status, d.url,
@@ -80,9 +80,10 @@ def publish(*, artifact_id, slug, platform, confirmed_by, body, recipient, ack_a
     empty_body = not (body or "").strip()
     existing = conn.execute(
         """SELECT d.id, d.platform, d.recipient, d.status, d.idem_key
-             FROM distribution d JOIN assets a ON a.id = d.asset_id
-            WHERE d.idem_key = ?""",
-        (idem_key,),
+             FROM distribution d
+            WHERE d.asset_id = ? AND d.platform = ?
+              AND COALESCE(d.recipient, '') = COALESCE(?, '')""",
+        (asset["id"], platform, recipient),
     ).fetchall()
     if existing:
         # 已有 pending/failed 行 + 本次带来真实回执 ⇒ 补记回执（不是重复投递）。
@@ -91,10 +92,12 @@ def publish(*, artifact_id, slug, platform, confirmed_by, body, recipient, ack_a
                 "UPDATE distribution SET status='uploaded', ack_actual=?, error_message=NULL WHERE id=?",
                 (ack_actual, existing[0]["id"]),
             )
-            print(f"RECEIPT: artifact {artifact_id} platform={platform} 记为 uploaded（ack_actual={ack_actual}）")
+            print(f"RECEIPT: asset={asset['slug']} platform={platform} 记为 uploaded（ack_actual={ack_actual}）")
             return 0
-        # 幂等只在同一 (artifact, platform, recipient) 内成立；换平台是另一条投递。
-        print(f"IDEMPOTENT: artifact {artifact_id} platform={platform} recipient={recipient or 'broadcast'} 已有投递行，不重复写")
+        # 查重口径与 DB 唯一身份一致：同 asset+platform+recipient 只有一行。
+        # 新 artifact 指向同一目标时不覆盖旧行（旧 artifact 回执仍可查）。
+        print(f"IDEMPOTENT: asset={asset['slug']} platform={platform} recipient={recipient or 'broadcast'} "
+              f"已有投递行（idem={existing[0]['idem_key']}），不重复写")
         for r in existing:
             print(f"  {r['platform']} -> {r['recipient']} [{r['status']}]")
         return 0

@@ -56,7 +56,8 @@ def make_db(path: Path) -> None:
         INSERT INTO assets (id, slug, stage) VALUES
             ('a1', 'my-slug', 'rendered'),
             ('a2', 'my-slug-2', 'rendered'),
-            ('a3', 'my-slug-3', 'rendered');
+            ('a3', 'my-slug-3', 'rendered'),
+            ('a4', 'my-slug-4', 'rendered');
         """
     )
     conn.commit()
@@ -75,7 +76,7 @@ def rows(db: Path):
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
     out = [dict(r) for r in conn.execute(
-        "SELECT platform, recipient, status, ack_declared, ack_actual, idem_key "
+        "SELECT asset_id, platform, recipient, status, ack_declared, ack_actual, idem_key "
         "FROM distribution ORDER BY id")]
     conn.close()
     return out
@@ -99,8 +100,8 @@ try:
     check("no fabricated delivery before receipt",
           all(r["status"] == "pending" and r["ack_declared"] is None and r["ack_actual"] is None
               for r in two), two)
-    check("idem key carries the platform",
-          all("::" in (r["idem_key"] or "") and r["platform"] in r["idem_key"] for r in two), two)
+    check("idem key records the artifact id",
+          all(r["idem_key"] == "art-1" for r in two), two)
 
     r3 = run(db, "my-slug", "--artifact-id", "art-1", "--platform", "zhihu", "--body", "hello")
     check("same artifact+platform replays as idempotent",
@@ -114,6 +115,30 @@ try:
           r3b.returncode == 0 and len(upgraded) == 1
           and upgraded[0]["status"] == "uploaded" and upgraded[0]["ack_actual"] == "delivered",
           upgraded or r3b.stdout + r3b.stderr)
+
+    # (a) same artifact, NEW slug => new asset, new delivery row (not skipped).
+    r3c = run(db, "my-slug-4", "--artifact-id", "art-1", "--platform", "zhihu", "--body", "hello")
+    a4 = [r for r in rows(db) if r["asset_id"] == "a4"]
+    check("same artifact with a new slug records the new asset",
+          r3c.returncode == 0 and len(a4) == 1 and a4[0]["platform"] == "zhihu",
+          a4 or r3c.stdout + r3c.stderr)
+    a1zhihu = [r for r in rows(db) if r["asset_id"] == "a1" and r["platform"] == "zhihu"]
+    check("old asset row is untouched", len(a1zhihu) == 1, a1zhihu)
+
+    # (b) new artifact, SAME slug/target => idempotent, old idem_key kept.
+    before_b = rows(db)
+    r3d = run(db, "my-slug", "--artifact-id", "art-9", "--platform", "weixin", "--body", "hello")
+    after_b = rows(db)
+    a1weixin = [r for r in after_b if r["asset_id"] == "a1" and r["platform"] == "weixin"]
+    check("new artifact on an already-recorded target does not overwrite",
+          r3d.returncode == 0 and "IDEMPOTENT" in r3d.stdout and len(after_b) == len(before_b)
+          and a1weixin and a1weixin[0]["idem_key"] == "art-1",
+          after_b or r3d.stdout + r3d.stderr)
+    lookup_old = subprocess.run(
+        [sys.executable, str(BRIDGE), "--lookup", "art-1"],
+        capture_output=True, text=True, env={**os.environ, "VAAS_DB_PATH": str(db)})
+    check("old artifact receipt is still findable", lookup_old.returncode == 0
+          and "weixin" in lookup_old.stdout, lookup_old.stdout + lookup_old.stderr)
 
     r4 = run(db, "my-slug-2", "--artifact-id", "art-2", "--platform", "zhihu", "--body", "")
     empty = [r for r in rows(db) if r["platform"] == "zhihu" and (r["idem_key"] or "").startswith("art-2")]
