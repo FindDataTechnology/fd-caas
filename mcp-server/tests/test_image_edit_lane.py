@@ -214,8 +214,10 @@ def test_edit_records_parent_asset(tmp_path, monkeypatch):
     monkeypatch.setattr(gen_image, "get_relative_path", lambda *a, **k: "/".join(map(str, a)))
     monkeypatch.setattr(gen_image, "generate_slug", lambda p: "slug")
     parent_id = "138fcca5-84af-4473-b451-0b8eb85131dd"
+    root_id = "root-of-the-original-image"
     monkeypatch.setattr(gen_image, "get_asset", lambda aid, owner=None: {
         "id": parent_id,
+        "lineage_root": root_id,
         "file_path": "images/slug/src.png",  # resolved under VAAS_ROOT/downloads
     })
     # code resolves VAAS_ROOT/downloads/<rel>; materialise that exact path
@@ -232,6 +234,10 @@ def test_edit_records_parent_asset(tmp_path, monkeypatch):
     gen_image.edit(source=parent_id, instruction="make it blue")
     assert captured.get("parent_id") == parent_id
     assert captured.get("metadata", {}).get("source_asset_id") == parent_id
+    # A→B must stay on A's tree, not open a fresh root at B (old code passed no
+    # lineage_root, so insert_asset defaulted it to B's own id, breaking the
+    # A→B→C chain and making assets_get(B)["lineage"] single-node).
+    assert captured.get("lineage_root") == root_id
 
 
 # ─── registry: the edit entry must carry the edit model, not the generate one ──

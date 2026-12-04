@@ -12,24 +12,43 @@ from ..db import (
 )
 
 
+ASSET_TYPES = {"video", "image", "audio", "bgm", "doc", "graphic", "chart",
+               "cover", "copy", "presentation", "article"}
+ASSET_STAGES = {"draft", "rendered", "published", "failed"}
+MAX_LIMIT = 500
+
+
 def list_assets(
     type: Optional[str] = None,
     stage: Optional[str] = None,
     limit: int = 100,
     owner: Optional[str] = None,
+    offset: int = 0,
 ) -> dict:
     """
     List asset summaries with optional filters.
 
     Args:
-        type: Optional filter by asset type (video/article/image/audio/presentation/cover/copy)
+        type: Optional filter by asset type (video/article/image/audio/...)
         stage: Optional filter by stage (draft/rendered/published/failed)
-        limit: Maximum number of records to return (default 100)
+        limit: Maximum number of records to return (clamped to 1..500)
+        offset: Number of records to skip (pagination cursor)
 
     Returns:
-        Dict with items[] containing asset summaries
+        Dict with items[], count, truncated and (when truncated) next_offset.
+        Unknown type/stage raises instead of silently returning an empty set.
     """
-    items = db_list_assets(type=type, stage=stage, limit=limit, owner=owner)
+    if type is not None and type not in ASSET_TYPES:
+        raise ValueError(f"unknown asset type: {type}. Available: {sorted(ASSET_TYPES)}")
+    if stage is not None and stage not in ASSET_STAGES:
+        raise ValueError(f"unknown asset stage: {stage}. Available: {sorted(ASSET_STAGES)}")
+    limit = max(1, min(int(limit), MAX_LIMIT))
+    offset = max(0, int(offset))
+    # Ask for one extra row to detect truncation without a second COUNT query.
+    items = db_list_assets(type=type, stage=stage, limit=limit + 1,
+                           owner=owner, offset=offset)
+    truncated = len(items) > limit
+    items = items[:limit]
     simplified = [{
         "id": i["id"],
         "slug": i["slug"],
@@ -39,7 +58,10 @@ def list_assets(
         "provider": i.get("provider"),
         "created_at": i["created_at"],
     } for i in items]
-    return {"items": simplified, "count": len(simplified)}
+    result = {"items": simplified, "count": len(simplified), "truncated": truncated}
+    if truncated:
+        result["next_offset"] = offset + limit
+    return result
 
 
 def get_asset(id: Optional[str] = None, slug: Optional[str] = None,

@@ -245,7 +245,8 @@ def voiceover_assemble(
              "license": bgm_spec.get("license"),
              "attribution": bgm_spec.get("attribution")}
     if asset:
-        update_asset_metadata(asset["id"], {"bgm": patch})
+        update_asset_metadata(asset["id"], {"bgm": patch},
+                              owner=asset.get("owner") or "service")
         record_asset_history(asset["id"], "bgm:mixed",
                              json.dumps(sig, ensure_ascii=False))
 

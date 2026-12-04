@@ -196,6 +196,10 @@ def edit(
     # ledger alone. A source given as a bare path (not a ledger asset) simply
     # has no parent — recorded in metadata instead of invented.
     source_asset_id = source_asset.get("id") if source_asset else None
+    # Inherit the source's lineage root so A→B→C stays one tree; without this
+    # each edit opened a fresh root and assets_get(B)["lineage"] showed only B.
+    lineage_root = ((source_asset or {}).get("lineage_root")
+                    or source_asset_id)
 
     content_id = generate_id()
     metadata = {
@@ -220,6 +224,7 @@ def edit(
         stage="rendered",
         id=content_id,
         parent_id=source_asset_id,
+        lineage_root=lineage_root,
         provider=provider_actual,
         owner=ctx["owner"],
     )

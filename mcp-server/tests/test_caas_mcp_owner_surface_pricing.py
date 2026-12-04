@@ -23,8 +23,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import mcp_server.db.database as database
 from mcp_server.db import (
     init_schema, insert_asset, insert_distribution, get_asset_stats, get_asset,
-    delete_asset, record_usage,
+    delete_asset, record_usage, update_asset_stage,
 )
+from mcp_server.db.models import update_asset_metadata
+from mcp_server.db import get_connection
 
 ROOT = Path(__file__).parent.parent
 
@@ -136,6 +138,77 @@ class TestAssetsStatsOwnerFilter:
         stats = get_asset_stats(owner="alice")
         assert stats["by_type"] == [{"type": "image", "count": 1}]
         assert stats["total_assets"] == 1
+
+    def test_seed_bgm_visible_in_stats_like_list(self):
+        """finddata-92 #12: stats must share list's visibility, so a tenant
+        whose list shows platform seed BGM also sees it in by_type and its
+        distributions in by_platform. Old stats hardcoded `owner = ?`."""
+        seed = insert_asset(type="bgm", slug="bgm-seed-a", owner="service",
+                            stage="rendered")
+        insert_distribution(seed, "douyin", status="uploaded")
+        own = insert_asset(type="video", slug="alice-own", owner="alice")
+        insert_distribution(own, "weixin", status="uploaded")
+        # a non-bgm service row must stay invisible (isolation preserved)
+        insert_asset(type="video", slug="svc-video", owner="service")
+
+        stats = get_asset_stats(owner="alice")
+        types = {t["type"]: t["count"] for t in stats["by_type"]}
+        assert types.get("bgm") == 1, types        # seed bgm now counted
+        assert types.get("video") == 1, types      # own video; svc-video excluded
+        assert stats["total_assets"] == 2
+        assert {p["platform"] for p in stats["by_platform"]} == {"douyin", "weixin"}
+
+    def test_admin_none_still_sees_all(self):
+        seed = insert_asset(type="bgm", slug="bgm-seed-b", owner="service")
+        insert_distribution(seed, "douyin", status="uploaded")
+        stats = get_asset_stats()
+        assert stats["total_assets"] == 1
+        assert {p["platform"] for p in stats["by_platform"]} == {"douyin"}
+
+
+# ─── finddata-92 #11: update_asset_* are owner-scoped ──────────────────────
+
+class TestUpdateAssetOwnerScope:
+    def test_cross_owner_stage_update_is_noop(self):
+        aid = insert_asset(type="video", slug="alice-v", owner="alice",
+                           stage="rendered")
+        update_asset_stage(aid, "failed", owner="bob")   # not bob's row
+        assert get_asset(aid)["stage"] == "rendered"
+
+    def test_same_owner_stage_update_applies(self):
+        aid = insert_asset(type="video", slug="alice-v2", owner="alice",
+                           stage="rendered")
+        update_asset_stage(aid, "published", owner="alice")
+        assert get_asset(aid)["stage"] == "published"
+
+    def test_cross_owner_metadata_update_is_noop(self):
+        aid = insert_asset(type="video", slug="alice-v3", owner="alice",
+                           metadata={"k": 1})
+        update_asset_metadata(aid, {"k": 2, "evil": True}, owner="bob")
+        assert get_asset(aid)["metadata"] == {"k": 1}
+
+    def test_same_owner_metadata_update_applies(self):
+        aid = insert_asset(type="video", slug="alice-v4", owner="alice",
+                           metadata={"k": 1})
+        update_asset_metadata(aid, {"k": 2}, owner="alice")
+        assert get_asset(aid)["metadata"] == {"k": 2}
+
+    def test_history_records_owner(self):
+        aid = insert_asset(type="video", slug="alice-v5", owner="alice")
+        update_asset_stage(aid, "failed", owner="alice")
+        conn = get_connection()
+        row = conn.execute(
+            "SELECT details FROM asset_history WHERE asset_id = ? "
+            "ORDER BY id DESC LIMIT 1", (aid,)).fetchone()
+        conn.close()
+        assert row is not None and '"alice"' in row["details"]
+
+    def test_delete_guard_unchanged(self):
+        a = insert_asset(type="video", slug="del-a", owner="alice")
+        delete_asset(a, owner="bob")
+        assert get_asset(a) is not None
+        delete_asset(a, owner="alice")
+        assert get_asset(a) is None
 
 
 # ─── #7 signed download responses are not cacheable ─────────────────────────

@@ -55,8 +55,8 @@ class TestAssetStore:
 
     def test_stage_machine_records_history(self):
         aid = insert_asset(type="video", slug="t-stage", stage="draft")
-        update_asset_stage(aid, "rendered", "render:done")
-        update_asset_stage(aid, "published", "publish:video")
+        update_asset_stage(aid, "rendered", "render:done", owner="service")
+        update_asset_stage(aid, "published", "publish:video", owner="service")
         assert get_asset_by_slug("t-stage")["stage"] == "published"
 
     def test_lineage_tree(self):

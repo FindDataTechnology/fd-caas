@@ -219,7 +219,7 @@ class TestDeterministicSlug:
         """failed/残缺记录 → 删除重建（不吞错误返回假成功）。"""
         first = render_mod.compose_storyboard(SB, format="mp4")
         from mcp_server.db import update_asset_stage, get_connection
-        update_asset_stage(first["id"], "failed")
+        update_asset_stage(first["id"], "failed", owner="service")
         conn = get_connection()
         rel = conn.execute("SELECT file_path FROM assets WHERE id=?",
                            (first["id"],)).fetchone()["file_path"]

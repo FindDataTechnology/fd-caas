@@ -180,7 +180,8 @@ def publish_record(slug: str, platform: str, status: str = "uploaded",
         upsert_variant(asset["id"], platform, title=title,
                        extra={"account": account} if account else None)
     if status == "uploaded":
-        update_asset_stage(asset["id"], "published", action=f"record:{platform}")
+        update_asset_stage(asset["id"], "published", action=f"record:{platform}",
+                           owner=asset.get("owner") or "service")
     return {
         "slug": slug, "platform": platform, "status": status, "url": url,
         "recipient": recipient,

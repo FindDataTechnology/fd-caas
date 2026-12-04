@@ -78,7 +78,8 @@ def _run_and_collect(
             results.append({"platform": p, "status": "failed"})
 
     if result.returncode == 0:
-        update_asset_stage(asset_id, "published", action=f"publish:{asset_type}")
+        update_asset_stage(asset_id, "published", action=f"publish:{asset_type}",
+                           owner=asset.get("owner") or "service")
 
     return {"results": results, "exit_code": result.returncode}
 

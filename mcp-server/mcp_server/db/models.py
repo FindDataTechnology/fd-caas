@@ -184,6 +184,20 @@ def _owner_visible(row, owner: Optional[str]) -> bool:
     return row_owner == SERVICE_OWNER and row["type"] == "bgm"
 
 
+def _owner_visible_sql(owner: Optional[str], alias: str = "") -> tuple[str, list]:
+    """SQL twin of `_owner_visible` so list/stats share one visibility rule.
+
+    Returns (condition, params); None owner means "no filter". `alias` is the
+    table qualifier for JOINs (e.g. "a" -> "a.owner").
+    """
+    if owner is None:
+        return "", []
+    p = f"{alias}." if alias else ""
+    return (f"(COALESCE({p}owner, 'service') = ? OR "
+            f"(COALESCE({p}owner, 'service') = ? AND {p}type = 'bgm'))",
+            [owner, SERVICE_OWNER])
+
+
 def get_asset(asset_id: str, owner: Optional[str] = None) -> Optional[dict]:
     """Get a full asset record (with variants/distribution/lineage) by ID."""
     conn = get_connection()
@@ -230,8 +244,18 @@ def list_assets(
     stage: Optional[str] = None,
     limit: int = 100,
     owner: Optional[str] = None,
+    offset: int = 0,
 ) -> list[dict]:
-    """List asset summaries with optional filters (owner=None sees all rows)."""
+    """List asset summaries with optional filters (owner=None sees all rows).
+
+    `limit` is clamped here as a last line of defence: SQLite's `LIMIT -1`
+    means "unbounded", so a caller-supplied negative/oversized limit must never
+    reach the SQL unclamped. Upper bound is 501 (not 500) because the skill
+    fetches limit+1 as a truncation sentinel; the public 500 cap lives in
+    skills/query.list_assets.
+    """
+    limit = max(1, min(int(limit), 501))
+    offset = max(0, int(offset))
     conn = get_connection()
     query = "SELECT * FROM assets"
     params = []
@@ -243,17 +267,14 @@ def list_assets(
         conditions.append("stage = ?")
         params.append(stage)
     if owner is not None:
-        # 可见性必须与 _owner_visible 同口径：本租户的行 + 平台种子曲库
-        # （owner=SERVICE_OWNER 且 type=bgm，全局可用）。此前这里只做严格
-        # `owner = ?`，导致 get_asset 认得的种子曲在 list 里永远查不到——
-        # 技能文档教调用方 `bgm={"asset_id": "<种子曲库 asset_id>"}`，却没有任何
-        # 工具能列出这些 id（对外表现为「种子曲库不可发现」）。
-        conditions.append("(owner = ? OR (owner = ? AND type = 'bgm'))")
-        params.extend([owner, SERVICE_OWNER])
+        # 可见性必须与 _owner_visible 同口径：本租户的行 + 平台种子曲库。
+        cond, vis_params = _owner_visible_sql(owner)
+        conditions.append(cond)
+        params.extend(vis_params)
     if conditions:
         query += " WHERE " + " AND ".join(conditions)
-    query += " ORDER BY created_at DESC LIMIT ?"
-    params.append(limit)
+    query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+    params.extend([limit, offset])
     rows = [_parse(r) for r in conn.execute(query, params).fetchall()]
     conn.close()
     return rows
@@ -263,37 +284,61 @@ def list_content(type: Optional[str] = None, status: Optional[str] = None, limit
     return list_assets(type=type, stage=status, limit=limit)
 
 
-def update_asset_stage(asset_id: str, stage: str, action: Optional[str] = None) -> None:
-    """Update the stage of an asset and record the transition in history."""
+def update_asset_stage(asset_id: str, stage: str, action: Optional[str] = None,
+                       *, owner: str) -> None:
+    """Update the stage of an asset **owned by `owner`** and record history.
+
+    Owner is mandatory and always part of the WHERE clause: a caller that only
+    knows another tenant's asset id must not be able to flip its stage (same
+    guard `delete_asset` already has). Returns silently if the row is not the
+    caller's — matching delete's no-op-on-mismatch behaviour.
+    """
     conn = get_connection()
-    conn.execute(
-        "UPDATE assets SET stage = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (stage, asset_id)
+    cur = conn.execute(
+        "UPDATE assets SET stage = ?, updated_at = CURRENT_TIMESTAMP "
+        "WHERE id = ? AND COALESCE(owner, 'service') = ?",
+        (stage, asset_id, owner)
     )
+    if cur.rowcount == 0:
+        conn.close()
+        return
     conn.execute(
         "INSERT INTO asset_history (asset_id, timestamp, action, details) VALUES (?, ?, ?, ?)",
-        (asset_id, datetime.now().isoformat(), action or f"stage:{stage}", None)
+        (asset_id, datetime.now().isoformat(), action or f"stage:{stage}",
+         json.dumps({"owner": owner}))
     )
     conn.commit()
     conn.close()
 
 
-def update_content_status(content_id: str, status: str) -> None:
-    update_asset_stage(content_id, status)
+def update_content_status(content_id: str, status: str, *, owner: str = SERVICE_OWNER) -> None:
+    update_asset_stage(content_id, status, owner=owner)
 
 
-def update_asset_metadata(asset_id: str, patch: dict) -> None:
-    """Merge keys into an asset's JSON metadata (read-modify-write, no-op if missing)."""
+def update_asset_metadata(asset_id: str, patch: dict, *, owner: str) -> None:
+    """Merge keys into an owned asset's JSON metadata (no-op if not owned/missing).
+
+    Owner is required for the same reason as `update_asset_stage`: metadata is
+    tenant data and must not be overwritable by bare asset id.
+    """
     conn = get_connection()
-    row = conn.execute("SELECT metadata FROM assets WHERE id = ?", (asset_id,)).fetchone()
+    row = conn.execute(
+        "SELECT metadata FROM assets WHERE id = ? AND COALESCE(owner, 'service') = ?",
+        (asset_id, owner)).fetchone()
     if not row:
         conn.close()
         return
     meta = json.loads(row["metadata"]) if row["metadata"] else {}
     meta.update(patch)
     conn.execute(
-        "UPDATE assets SET metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (json.dumps(meta), asset_id))
+        "UPDATE assets SET metadata = ?, updated_at = CURRENT_TIMESTAMP "
+        "WHERE id = ? AND COALESCE(owner, 'service') = ?",
+        (json.dumps(meta), asset_id, owner))
+    conn.execute(
+        "INSERT INTO asset_history (asset_id, timestamp, action, details) VALUES (?, ?, ?, ?)",
+        (asset_id, datetime.now().isoformat(), "metadata:update",
+         json.dumps({"owner": owner, "keys": sorted(patch)}))
+    )
     conn.commit()
     conn.close()
 
@@ -429,24 +474,33 @@ def get_distribution_by_content(content_id: str) -> list[dict]:
 
 
 def get_asset_stats(owner: Optional[str] = None) -> dict:
-    """Aggregate stats: counts by type/stage and by platform (owner=None sees all)."""
+    """Aggregate stats: counts by type/stage and by platform (owner=None sees all).
+
+    Uses the SAME visibility predicate as `list_assets` (`_owner_visible_sql`),
+    so a tenant that can list platform-seeded BGM also sees it in by_type, and
+    its distributions count in by_platform. Previously stats hardcoded strict
+    `owner = ?`, so list showed seed BGM but stats did not.
+    """
     conn = get_connection()
-    owner_cond, owner_param = ("WHERE owner = ?", [owner]) if owner is not None else ("", [])
+    vis_cond, vis_params = _owner_visible_sql(owner)
+    where = f"WHERE {vis_cond}" if vis_cond else ""
     by_type = [dict(r) for r in conn.execute(
-        f"SELECT type, COUNT(*) count FROM assets {owner_cond} GROUP BY type ORDER BY count DESC",
-        owner_param)]
+        f"SELECT type, COUNT(*) count FROM assets {where} GROUP BY type ORDER BY count DESC",
+        vis_params)]
     by_stage = [dict(r) for r in conn.execute(
-        f"SELECT stage, COUNT(*) count FROM assets {owner_cond} GROUP BY stage ORDER BY count DESC",
-        owner_param)]
+        f"SELECT stage, COUNT(*) count FROM assets {where} GROUP BY stage ORDER BY count DESC",
+        vis_params)]
     if owner is None:
         by_platform = [dict(r) for r in conn.execute(
             "SELECT platform, COUNT(*) count FROM distribution GROUP BY platform ORDER BY count DESC")]
     else:
-        # distribution has no owner column; the asset it points at does.
+        # distribution has no owner column; filter via the asset's visibility
+        # set (own rows + platform seed BGM).
+        join_cond, join_params = _owner_visible_sql(owner, "a")
         by_platform = [dict(r) for r in conn.execute(
             "SELECT d.platform, COUNT(*) count FROM distribution d "
-            "JOIN assets a ON a.id = d.asset_id WHERE a.owner = ? "
-            "GROUP BY d.platform ORDER BY count DESC", [owner])]
+            f"JOIN assets a ON a.id = d.asset_id WHERE {join_cond} "
+            "GROUP BY d.platform ORDER BY count DESC", join_params)]
     conn.close()
     return {
         "total_assets": sum(t["count"] for t in by_type),

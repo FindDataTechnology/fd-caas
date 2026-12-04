@@ -26,10 +26,10 @@ ASSET_KINDS = ("common", "logo")  # assets_get(kind=...) 的资产树查询域
 # (kind=common/logo) is platform-level and stays unfiltered.
 
 def assets_list(type: Optional[str] = None, stage: Optional[str] = None,
-                limit: int = 100) -> dict:
+                limit: int = 100, offset: int = 0) -> dict:
     """List asset summaries with optional filters (own assets only in hosted mode)."""
     result = _skill_list_assets(type=type, stage=stage, limit=limit,
-                                owner=current_owner())
+                                offset=offset, owner=current_owner())
     if is_hosted():
         for item in result.get("items", []):
             url = download_url(item["id"], current_owner())
