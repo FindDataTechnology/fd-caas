@@ -295,7 +295,8 @@ def test_vault_unreadable_is_not_reported_as_lane_down(monkeypatch):
     # lane_health is imported inside prepare() to avoid a load-time cycle; patch its home.
     import mcp_server.lane_health as lh
     monkeypatch.setattr(lh, "lane_health",
-                        lambda k, p: {"health": "down", "reason_class": "unconfigured"})
+                        lambda k, p: {"health": "down", "stale": False,
+                                      "reason_class": "unconfigured"})
     monkeypatch.setattr(rt, "current_owner", lambda: "svc")
 
     from mcp_server.credentials import CredentialUnavailable
