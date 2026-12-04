@@ -264,17 +264,19 @@ def _resolve_input_file(p: str) -> Path:
     """解析调用方给的输入文件路径：绝对/家目录直用；相对路径按序试
     （原样 → downloads/ 相对 → VAAS_ROOT 相对），首个存在者胜。
     render_still 等工具回的是 downloads 相对路径（如 chart/<slug>/<file>），
-    这里保证 chart→kenburns 的桥不用调用方手算绝对路径。"""
-    from ..utils import VAAS_ROOT, DOWNLOADS_DIR
+    这里保证 chart→kenburns 的桥不用调用方手算绝对路径。
+    租户身份下结果必须落在自己的 downloads 作用域（contain_input）。"""
+    from ..utils import VAAS_ROOT, DOWNLOADS_DIR, contain_input
 
     path = Path(p).expanduser()
-    if path.is_absolute():
-        return path
-    for base in (None, DOWNLOADS_DIR, VAAS_ROOT):
-        cand = path if base is None else base / path
-        if cand.is_file():
-            return cand
-    return path
+    resolved = path
+    if not path.is_absolute():
+        for base in (None, DOWNLOADS_DIR, VAAS_ROOT):
+            cand = path if base is None else base / path
+            if cand.is_file():
+                resolved = cand
+                break
+    return contain_input(resolved, current_owner())
 
 
 def _validate_storyboard_assets(storyboard: dict, voice_path: Optional[str],
@@ -627,7 +629,7 @@ def resolve_bgm(bgm, owner: Optional[str] = None) -> Optional[dict]:
         return None
     ref = spec["ref"]
     if "path" in ref:
-        p = Path(ref["path"]).expanduser()
+        p = _resolve_input_file(ref["path"])
         if not p.is_file():
             raise ValueError(f"bgm path not found: {ref['path']}")
         return {**spec, "asset_id": None, "path": ref["path"], "file": p,

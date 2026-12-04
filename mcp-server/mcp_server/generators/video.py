@@ -18,7 +18,8 @@ from ..db import (
     insert_content, insert_asset_idempotent, insert_job, update_job, get_job,
     expire_stale_jobs, generate_id, scoped_asset_slug, get_asset,
 )
-from ..utils import generate_slug, ensure_directory_rel, get_relative_path, VAAS_ROOT
+from ..utils import (generate_slug, ensure_directory_rel, get_relative_path,
+                     VAAS_ROOT, contain_input)
 from .runtime import finish, prepare, run_bridge
 from .errors import classify_upstream_error, is_transient
 
@@ -115,7 +116,10 @@ def resolve_first_frame(value: Optional[str], owner: Optional[str] = None) -> Op
             cand2 = Path(v).expanduser()
             path = cand2 if cand2.is_file() else path
 
-    if not path or not path.is_file():
+    if not path:
+        raise ValueError(f"invalid_input: first_frame file not found: {value}")
+    path = contain_input(path, owner)
+    if not path.is_file():
         raise ValueError(f"invalid_input: first_frame file not found: {value}")
 
     raw = path.read_bytes()

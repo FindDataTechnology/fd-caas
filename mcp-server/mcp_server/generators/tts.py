@@ -20,8 +20,9 @@ from typing import Optional
 
 from ..db import (insert_content, insert_asset_idempotent, generate_id,
                   get_asset_by_slug, delete_asset, scoped_asset_slug)
-from ..hosting import download_url, is_hosted
-from ..utils import generate_slug, ensure_directory, get_relative_path, VAAS_ROOT, DOWNLOADS_DIR
+from ..hosting import current_owner, download_url, is_hosted
+from ..utils import (generate_slug, ensure_directory, get_relative_path,
+                     VAAS_ROOT, DOWNLOADS_DIR, contain_input)
 from .runtime import finish, prepare, provider_for, run_bridge
 from .errors import classify_upstream_error
 
@@ -144,7 +145,11 @@ def synthesize(
     if file_path:
         p = Path(file_path)
         if not p.is_absolute():
-            p = VAAS_ROOT / p
+            cand = VAAS_ROOT / p
+            if not cand.is_file() and (DOWNLOADS_DIR / p).is_file():
+                cand = DOWNLOADS_DIR / p
+            p = cand
+        p = contain_input(p, current_owner())
         try:
             text = p.read_text(encoding="utf-8")
         except OSError as e:

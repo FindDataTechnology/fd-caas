@@ -45,7 +45,7 @@ from typing import Optional
 from ..db import (generate_id, insert_content, record_usage, scoped_asset_slug,
                   get_asset_by_slug, delete_asset)
 from ..utils import (DOWNLOADS_DIR, ensure_directory_rel, get_relative_path,
-                     validate_slug)
+                     validate_slug, contain_input)
 from ..hosting import current_owner, download_url, is_hosted
 from ._scene_guard import assert_no_external_refs, find_external_refs
 from .templates import DOC_TEMPLATES_DIR, _load_doc_templates
@@ -129,12 +129,18 @@ def md_to_html(source: str) -> str:
 
 
 def _read_source(source: str) -> tuple:
-    """source → (html_body, source_kind)。本地文件路径读入；html 直通，md 转 HTML。"""
+    """source → (html_body, source_kind)。本地文件路径读入；html 直通，md 转 HTML。
+
+    非 service owner（租户）下文件输入必须落在自己的 downloads 作用域。"""
     text = source
     try:
         p = Path(source).expanduser()
+        if not p.is_absolute() and not p.is_file():
+            cand = DOWNLOADS_DIR / p
+            if cand.is_file():
+                p = cand
         if p.is_file():
-            text = p.read_text(encoding="utf-8")
+            text = contain_input(p, current_owner()).read_text(encoding="utf-8")
     except OSError:
         pass  # 长内联文本当路径 stat 会 ENAMETOOLONG 等 → 按文本处理
     if _HTML_BLOCK_RE.search(text):

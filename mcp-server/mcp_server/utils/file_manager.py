@@ -21,6 +21,31 @@ VALID_TYPES = {"video", "article", "image", "audio", "presentation"}
 # Slug pattern: lowercase letters, numbers, hyphens
 SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*[a-z0-9]$")
 
+# Owner of local (single-user) mode; tenant owners are anything else.
+SERVICE_OWNER = "service"
+
+
+def contain_input(path, owner) -> Path:
+    """Confine a caller-supplied input file to the caller's own scope.
+
+    Tenant owners (hosted) may only read files inside downloads/ whose
+    asset-slug directory is namespaced for them (`<owner>--...`). Absolute
+    paths elsewhere, `..` escapes, and symlinks pointing outside are refused.
+    The local service owner keeps the historical unrestricted behaviour.
+    """
+    path = Path(path)
+    if owner in (None, "", SERVICE_OWNER):
+        return path
+    resolved = path.expanduser().resolve()
+    root = DOWNLOADS_DIR.resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError("invalid_input: input file is outside the tenant workspace")
+    rel = resolved.relative_to(root)
+    prefix = f"{owner[:40]}--"
+    if not any(part.startswith(prefix) for part in rel.parts[:-1]):
+        raise ValueError("invalid_input: input file is not owned by the caller")
+    return resolved
+
 
 def generate_slug(prefix: str) -> str:
     """

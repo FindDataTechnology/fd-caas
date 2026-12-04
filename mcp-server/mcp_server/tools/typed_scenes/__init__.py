@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Optional
 
 from ...db import scoped_asset_slug
-from ...utils import DOWNLOADS_DIR, VAAS_ROOT, ensure_directory_rel
+from ...utils import DOWNLOADS_DIR, VAAS_ROOT, ensure_directory_rel, contain_input
 from ..composition import (AUDIO_TRACK_INDEX, BGM_TRACK_INDEX,
                            SUBTITLE_TRACK_INDEX, VISUAL_TRACK_INDEX,
                            build_composition_html)
@@ -171,7 +171,7 @@ def _parse_orientation(inputs: dict, type_json: dict) -> list[int]:
     return [int(w), int(h)]
 
 
-def _read_script(script: str) -> str:
+def _read_script(script: str, owner: Optional[str] = None) -> str:
     """script 为文件路径则读文本，否则视为内联口播稿。
 
     内联稿常含换行与数百字节 UTF-8，Linux 上 Path(...).is_file() 会抛
@@ -183,6 +183,8 @@ def _read_script(script: str) -> str:
         return script
     p = Path(script).expanduser()
     if p.is_file():
+        from ...hosting import current_owner
+        p = contain_input(p, owner or current_owner())
         return p.read_text(encoding="utf-8")
     return script
 
@@ -209,7 +211,7 @@ def build_typed_storyboard(type_id: str, script: str, inputs: Optional[dict],
 
     plan_slug = typed_plan_slug(type_id, script, inputs, voice_path, bgm)
 
-    raw = split_script(_read_script(script))
+    raw = split_script(_read_script(script, owner))
     # 结构数对照在 TTS 花费之前（骨架 Segment，渲染前零产物）
     builder.validate_inputs(inputs, skeleton_segments(raw))
 
@@ -350,7 +352,7 @@ def build_typed_composition(type_id: str, script: str, inputs: Optional[dict],
 
     plan_slug = typed_plan_slug(type_id, script, inputs, voice_path, bgm)
 
-    raw = split_script(_read_script(script))
+    raw = split_script(_read_script(script, owner))
     # 结构数对照在 TTS 花费之前（骨架 Segment，渲染前零产物）
     builder.validate_inputs(inputs, skeleton_segments(raw))
 
