@@ -40,6 +40,9 @@ const cfg = {
   queueMax: Math.max(0, intEnv('VAAS_RENDER_QUEUE_MAX', 32)),
   timeoutS: Math.max(1, intEnv('VAAS_RENDER_TIMEOUT_S', 600)),
   maxAssetBytes: intEnv('VAAS_RENDER_MAX_ASSET_BYTES', 128 * 1024 * 1024),
+  // 资产目录总量上限与未引用资产 TTL：不设上限时持续 PUT 不同 sha 可涨满磁盘。
+  assetQuotaBytes: intEnv('VAAS_RENDER_ASSET_QUOTA_BYTES', 8 * 1024 * 1024 * 1024),
+  assetTtlH: Math.max(1, intEnv('VAAS_RENDER_ASSET_TTL_H', 168)),
   maxBodyBytes: intEnv('VAAS_RENDER_MAX_BODY_BYTES', 32 * 1024 * 1024),
   cacheMaxBytes: intEnv('VAAS_RENDER_CACHE_MAX_BYTES', 128 * 1024 * 1024),
   cacheMaxEntries: intEnv('VAAS_RENDER_CACHE_MAX_ENTRIES', 8),
@@ -707,8 +710,77 @@ function killGroup(pid, sig) {
   }
 }
 
-async function placeAssets(jobDir, assetEntries) {
-  const missing = [];
+// ── 资产目录配额 / TTL / 引用保护 ────────────────────────────────────────────
+const activeAssetRefs = new Map(); // sha -> active job count
+
+export function markAssetRef(sha) {
+  activeAssetRefs.set(sha, (activeAssetRefs.get(sha) || 0) + 1);
+}
+
+export function releaseAssetRef(sha) {
+  const n = (activeAssetRefs.get(sha) || 0) - 1;
+  if (n <= 0) activeAssetRefs.delete(sha);
+  else activeAssetRefs.set(sha, n);
+}
+
+function assetEntriesOnDisk() {
+  try {
+    return fs
+      .readdirSync(ASSET_DIR)
+      .filter((n) => SHA256_RE.test(n))
+      .map((n) => {
+        const p = path.join(ASSET_DIR, n);
+        const st = fs.statSync(p);
+        return { sha: n, path: p, bytes: st.size, mtimeMs: st.mtimeMs };
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function assetUsage() {
+  const files = assetEntriesOnDisk();
+  return { count: files.length, bytes: files.reduce((a, f) => a + f.bytes, 0) };
+}
+
+// 删除超过 TTL 且没有活动作业引用的资产。被引用的一律保留。
+export function sweepAssets(now = nowMs()) {
+  const ttlMs = cfg.assetTtlH * 3600_000;
+  let removed = 0;
+  for (const f of assetEntriesOnDisk()) {
+    if (activeAssetRefs.has(f.sha)) continue;
+    if (now - f.mtimeMs < ttlMs) continue;
+    try { fs.unlinkSync(f.path); removed += 1; } catch { /* 已被并发删掉 */ }
+  }
+  return removed;
+}
+
+// 按最旧优先淘汰未引用资产，直到 needBytes 能放进配额。
+export function evictAssets(needBytes) {
+  const files = assetEntriesOnDisk().sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let used = files.reduce((a, f) => a + f.bytes, 0);
+  let evicted = 0;
+  for (const f of files) {
+    if (used + needBytes <= cfg.assetQuotaBytes) break;
+    if (activeAssetRefs.has(f.sha)) continue;
+    try {
+      fs.unlinkSync(f.path);
+      used -= f.bytes;
+      evicted += 1;
+    } catch { /* 已被并发删掉 */ }
+  }
+  return { ok: used + needBytes <= cfg.assetQuotaBytes, evicted, bytes: used };
+}
+
+// 配额检查 + 落盘必须串行，否则并发 PUT 各自看到旧占用而一起越限。
+let assetChain = Promise.resolve();
+function withAssetLock(fn) {
+  const run = assetChain.then(fn, fn);
+  assetChain = run.then(() => {}, () => {});
+  return run;
+}
+
+async function placeAssets(jobDir, assetEntries) {  const missing = [];
   for (const a of assetEntries) {
     const rel = a.path || a.name;
     const src = path.join(ASSET_DIR, a.sha256);
@@ -838,8 +910,31 @@ async function handleAssetUpload(req, res, sha) {
   }
   const dest = path.join(ASSET_DIR, sha);
   const tmp = `${dest}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  await fsp.writeFile(tmp, body);
-  await fsp.rename(tmp, dest);
+  const stored = await withAssetLock(async () => {
+    sweepAssets();
+    if (fs.existsSync(dest)) return { ok: true, dedup: true };
+    const ev = evictAssets(body.length);
+    if (!ev.ok) {
+      return {
+        ok: false,
+        used: ev.bytes,
+        quota: cfg.assetQuotaBytes,
+        need: body.length,
+      };
+    }
+    await fsp.writeFile(tmp, body);
+    await fsp.rename(tmp, dest);
+    return { ok: true, dedup: false, evicted: ev.evicted };
+  });
+  if (!stored.ok) {
+    json(res, 507, {
+      error: 'asset storage quota exceeded',
+      used: stored.used,
+      need: stored.need,
+      quota: stored.quota,
+    });
+    return;
+  }
   json(res, 201, { ok: true, sha256: sha, bytes: body.length });
 }
 
@@ -932,6 +1027,8 @@ async function handleRender(req, res) {
   }
 
   stats.active += 1;
+  const refShas = [...new Set(assetEntries.map((a) => a.sha256))];
+  for (const s of refShas) markAssetRef(s);
   const startedAt = nowMs();
   let jobDir = null;
   let artifactPath = null;
@@ -1118,6 +1215,7 @@ async function handleRender(req, res) {
     });
   } finally {
     stats.active = Math.max(0, stats.active - 1);
+    for (const s of refShas) releaseAssetRef(s);
     sem.release();
   }
 }
@@ -1185,6 +1283,8 @@ async function route(req, res) {
 async function main() {
   await fsp.mkdir(ASSET_DIR, { recursive: true });
   await fsp.mkdir(JOB_DIR, { recursive: true });
+  const swept = sweepAssets();
+  if (swept) console.log(`[vaas-render-plane] swept ${swept} expired asset(s)`);
   engine = detectEngine();
 
   const server = http.createServer((req, res) => {
@@ -1217,7 +1317,9 @@ async function main() {
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-main().catch((err) => {
-  console.error(`[vaas-render-plane] fatal: ${err?.stack || err}`);
-  process.exit(1);
-});
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(`[vaas-render-plane] fatal: ${err?.stack || err}`);
+    process.exit(1);
+  });
+}

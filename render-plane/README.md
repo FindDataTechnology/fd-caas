@@ -90,6 +90,9 @@ networks:
 - 子进程 env 白名单（`PATH`/`LANG`/`TZ`/`TMPDIR`/`HYPERFRAMES_*`），显式剔除 `VAAS_*`/`OPENBAO_*`/`*TOKEN*`/`*KEY*`/`*SECRET*`
 - 并发信号量（默认 1）+ 有界队列（默认 32）+ 硬超时（默认 600s，杀进程组）
 - 失败/超时零残留（tmpdir 清理，无部分产物）
+- 资产目录有界：`VAAS_RENDER_ASSET_QUOTA_BYTES`（默认 8 GiB）超限时淘汰最旧的未引用资产，
+  被活动作业引用的不淘汰；`VAAS_RENDER_ASSET_TTL_H`（默认 168h）清理过期未引用资产。
+  `deploy/gc.sh` 也按同一 TTL 清理并报告资产占用。
 
 ## 容量
 
