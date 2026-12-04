@@ -20,6 +20,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
@@ -725,16 +726,22 @@ const activeAssetRefs = new Map(); // sha -> active job count
 
 // GC 是独立进程（宿主/容器内），看不到内存引用表；每个 server 实例落一份自己的 pin 清单，
 // GC 读所有实例文件的并集。分文件避免多实例整表覆写、后写者胜。
-const INSTANCE_ID = String(process.env.VAAS_RENDER_INSTANCE_ID || process.pid).replace(/[^A-Za-z0-9_.-]/g, '_');
+// 容器里 pid 常为 1，多副本会撞名并互截 pin；默认带 hostname（k8s 即 pod 名），
+// 无法保证唯一时用 VAAS_RENDER_INSTANCE_ID 显式覆盖。
+const INSTANCE_ID = String(
+  process.env.VAAS_RENDER_INSTANCE_ID || `${process.env.HOSTNAME || os.hostname()}-${process.pid}`,
+).replace(/[^A-Za-z0-9_.-]/g, '_');
 const ASSET_PINS = path.join(ASSET_DIR, `.pinned.${INSTANCE_ID}`);
 const PIN_UNTRUSTED = path.join(ASSET_DIR, `.untrusted.${INSTANCE_ID}`);
 // 心跳重写 pin（即使引用未变），GC 用 mtime 判断清单是否陈旧。与 gc-assets.mjs 同 env。
 const PIN_HEARTBEAT_MS = Math.max(1, intEnv('VAAS_RENDER_PIN_HEARTBEAT_S', 300)) * 1000;
 let pinPersistFailures = 0;
+export function pinPersistFailureCount() { return pinPersistFailures; }
 function persistAssetRefs() {
   try {
     const tmp = `${ASSET_PINS}.tmp`;
-    fs.writeFileSync(tmp, [...activeAssetRefs.keys()].join('\n'));
+    // 带上本实例心跳周期，GC 用它判陈旧，避免 server/GC env 不一致时误删活实例 pin。
+    fs.writeFileSync(tmp, [`#hb_ms=${PIN_HEARTBEAT_MS}`, ...activeAssetRefs.keys()].join('\n'));
     fs.renameSync(tmp, ASSET_PINS);
     // 只清自己的哨兵：别的实例的写失败标记不能由本实例擦除。
     try { fs.unlinkSync(PIN_UNTRUSTED); } catch { /* 没有哨兵即正常 */ }
@@ -744,7 +751,7 @@ function persistAssetRefs() {
     console.error(`[render-plane] pin persist failed (${pinPersistFailures}): ${err.message}`);
     // 写失败时旧 pin 清单缺新引用：保留旧文件，只留本实例哨兵让 GC 整体拒删。
     // 哨兵随心跳重写刷新 mtime；死实例遗留的哨兵由 GC 按陈旧自愈清掉。
-    try { fs.writeFileSync(PIN_UNTRUSTED, `instance=${INSTANCE_ID} failures=${pinPersistFailures}`); } catch { /* 盘满等 */ }
+    try { fs.writeFileSync(PIN_UNTRUSTED, `instance=${INSTANCE_ID} failures=${pinPersistFailures} hb_ms=${PIN_HEARTBEAT_MS}`); } catch { /* 盘满等 */ }
   }
 }
 

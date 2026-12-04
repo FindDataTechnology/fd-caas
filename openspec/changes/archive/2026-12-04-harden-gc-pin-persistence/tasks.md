@@ -30,6 +30,13 @@
 - [x] T6.3 GC 并集前剔除陈旧 per-instance pin 文件，死实例不再永久保护。验证：F1 夹具资产被回收。
 - [x] T6.4 `pins.persist_failures` 成功写后复位。
 
+### T7 独立复核 v3 修正
+
+- [x] T7.1 全部 pin 文件明确陈旧且无活实例时允许继续回收；真夹具（无 `.pinned.live`）资产可删。验证 6c。
+- [x] T7.2 导出 `pinPersistFailureCount()`，夹具断言失败累加、成功后复位并清哨兵。验证 2c。
+- [x] T7.3 pin 文件写 `#hb_ms`，GC 按声明心跳判陈旧；夹具覆盖 server/GC env 不一致。验证 6d。
+- [x] T7.4 实例 ID 默认 `hostname-pid`、`VAAS_RENDER_INSTANCE_ID` 覆盖，README 记录。
+
 ### T5 验收
 
 - [x] T5.1 `node render-plane/test/gc-reference-aware.mjs && node render-plane/test/gc-pin-hardening.mjs && node render-plane/test/asset-quota.mjs && node render-plane/test/asset-queue-pin.mjs` 全绿。

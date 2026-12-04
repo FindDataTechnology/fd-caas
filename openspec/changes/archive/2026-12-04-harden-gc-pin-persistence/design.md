@@ -25,6 +25,13 @@ pin 清单是 server 内存引用表的跨进程投影，GC 是独立进程。�
 4. **失败计数复位**：`pins.persist_failures` 在本实例写成功后清零，不再 latch 历史失败。
 5. TOCTOU（106→108 的无跨进程锁窗口）记录为已知限制，不阻塞。
 
+## v3 复核修正
+
+1. **只死实例 pin 时允许删**：全部 pin 文件都明确过期（有过期文件被剔除、无 live 文件）时返回 trusted（空并集）继续回收，不再因 `live=0` 永久 fail-safe；完全没有任何 pin 文件仍拒删。陈旧文件在扫描结束后统一清理，避免 unlink 前复检因文件消失误判。
+2. **persist_failures 复位测试**：导出 `pinPersistFailureCount()`，新增子进程夹具「失败→移除阻塞→成功」断言计数 1→0 且哨兵清除。
+3. **心跳 env 一致性**：pin 文件首行写 `#hb_ms=<server 心跳>`，GC 按文件声明的心跳判陈旧（`max(GC env, 声明)×3`），server/GC env 不一致时不会把活实例 pin 判死；补夹具（GC env 300s、server 声明 1h、pin 30 分钟龄 → 保留）。
+4. **实例 ID 唯一性**：默认 `${HOSTNAME || hostname}-${pid}`（k8s HOSTNAME 即 pod 名），避免容器内 pid=1 多副本撞名；`VAAS_RENDER_INSTANCE_ID` 可显式覆盖，README 记录。
+
 ## 取舍
 
 - 选每实例文件而非 merge-on-write：merge 需要 owner 归属才能在 release 时移除自己的引用，且崩溃实例的引用无法清；分文件天然隔离，GC 读并集更简单。
@@ -36,4 +43,4 @@ pin 清单是 server 内存引用表的跨进程投影，GC 是独立进程。�
 
 - `render-plane/test/gc-pin-hardening.mjs`：多实例并集保留、写失败哨兵拒删、**A 失败后 B 成功不清 A 哨兵且 A 旧 pin 保留**、**陈旧 `.pinned*.tmp`/哨兵/死实例 pin 自愈**、TOCTOU 救回、stat 抛错跳过、tmp/part 回收、TTL=0 口径。
 - RED（改动前）：旧 GC 对 `TTL=0` + 90 分钟龄资产 `removed:0`（按 168h 保留）；旧 GC 对 2h 未更新的 pin `removed:1`（删掉活动资产）；旧 server 两实例各 pin 一个资产后 `.pinned` 只剩后者，前者会被旧 GC 删除；旧 v1 修复后 F2 `removed:1`（B 清 A 哨兵）、F7 永久 `no-trustworthy-pin-state`、F1 死实例永久保护。
-- GREEN（改动后）：同一夹具新 GC 分别 `removed:1`、陈旧文件被回收后恢复、两个 pin 文件并集保留两者、F2/F7/F1 全部转绿。
+- GREEN（改动后）：同一夹具新 GC 分别 `removed:1`、陈旧文件被回收后恢复、两个 pin 文件并集保留两者、F2/F7/F1 全部转绿；v3 追加「只死实例 pin 可删」「失败后复位」「心跳声明优先」夹具全绿。

@@ -41,6 +41,20 @@ async function child() {
     fs.mkdirSync(path.join(assets, `.pinned.${id}.tmp`));
   }
   const mod = await import(pathToFileURL(process.env.GC_CHILD_SRV).href);
+  if (mode === "fail-reset") {
+    const id = process.env.VAAS_RENDER_INSTANCE_ID;
+    const block = path.join(assets, `.pinned.${id}.tmp`);
+    fs.mkdirSync(block);
+    mod.markAssetRef(process.env.GC_CHILD_SHA); // 失败
+    const failedCount = mod.pinPersistFailureCount();
+    fs.rmdirSync(block);
+    mod.markAssetRef(sha("reset-second")); // 成功
+    console.log(JSON.stringify({
+      failedCount, okCount: mod.pinPersistFailureCount(),
+      sentinel: fs.existsSync(path.join(assets, `.untrusted.${id}`)),
+    }));
+    return;
+  }
   mod.markAssetRef(process.env.GC_CHILD_SHA);
   const files = fs.readdirSync(assets).filter((n) => n.startsWith(".pinned") || n.startsWith(".untrusted"));
   console.log(JSON.stringify({ pid: process.pid, files }));
@@ -82,7 +96,7 @@ async function main() {
     const a = sha("persist-fail");
     const r = spawnSync(process.execPath, [SELF], {
       env: { ...process.env, GC_CHILD_MODE: "fail", GC_CHILD_WD: wd, GC_CHILD_SRV: SERVER,
-        GC_CHILD_SHA: a, VAAS_RENDER_WORKDIR: wd },
+        GC_CHILD_SHA: a, VAAS_RENDER_INSTANCE_ID: "FAIL", VAAS_RENDER_WORKDIR: wd },
       encoding: "utf8",
     });
     let info = {};
@@ -125,6 +139,22 @@ async function main() {
     fs.rmSync(wd, { recursive: true, force: true });
   }
 
+  // 2c) persist_failures：失败累加、成功后复位且清掉自己的哨兵
+  {
+    const wd = tmp();
+    fs.mkdirSync(path.join(wd, "assets"), { recursive: true });
+    const r = spawnSync(process.execPath, [SELF], {
+      env: { ...process.env, GC_CHILD_MODE: "fail-reset", GC_CHILD_WD: wd, GC_CHILD_SRV: SERVER,
+        GC_CHILD_SHA: sha("reset-first"), VAAS_RENDER_INSTANCE_ID: "RESET", VAAS_RENDER_WORKDIR: wd },
+      encoding: "utf8",
+    });
+    let info = {};
+    try { info = JSON.parse(r.stdout.trim()); } catch { /* 见 stderr */ }
+    check("persist_failures increments then resets on success", info.failedCount === 1 && info.okCount === 0 && info.sentinel === false, JSON.stringify(info) + r.stderr);
+    fs.rmSync(wd, { recursive: true, force: true });
+  }
+
+  // 3) TOCTOU：unlink 前新 pin 救回
   {
     const wd = tmp();
     const a = sha("toctou");
@@ -202,18 +232,32 @@ async function main() {
     fs.rmSync(wd, { recursive: true, force: true });
   }
 
-  // 6c) 死实例（旧 pid）pin 文件过期后剔除，不再永久保护资产
+  // 6c) 只有死实例 pin（无活实例）时，过期文件剔除后允许删除资产
   {
     const wd = tmp();
     const a = sha("dead-instance");
     fs.writeFileSync(path.join(wd, a), "x");
     fs.utimesSync(path.join(wd, a), OLD, OLD);
-    fs.writeFileSync(path.join(wd, ".pinned.live"), "");
     const dead = path.join(wd, ".pinned.999999");
     fs.writeFileSync(dead, a);
     fs.utimesSync(dead, OLD, OLD);
     const out = runGc({ dir: wd, ttlH: 1, tmpTtlH: 1 });
     check("stale dead-instance pin dropped, asset reclaimed", !fs.existsSync(dead) && !fs.existsSync(path.join(wd, a)) && out.ok === true && out.removed === 1, JSON.stringify(out));
+    fs.rmSync(wd, { recursive: true, force: true });
+  }
+
+  // 6d) server/GC 心跳 env 不一致：pin 文件自带 hb_ms 时按文件声明判陈旧，不误删活实例 pin
+  {
+    const wd = tmp();
+    const a = sha("hb-mismatch");
+    fs.writeFileSync(path.join(wd, a), "x");
+    fs.utimesSync(path.join(wd, a), OLD, OLD);
+    const pin = path.join(wd, ".pinned.server");
+    fs.writeFileSync(pin, `#hb_ms=${3600_000}\n${a}\n`);
+    const halfHour = (Date.now() - 30 * 60_000) / 1000;
+    fs.utimesSync(pin, halfHour, halfHour); // 比 GC env 的 15 分钟旧，但远小于 server 声明的 3h
+    const out = runGc({ dir: wd, ttlH: 1, tmpTtlH: 1 }); // GC env 缺省 300s
+    check("pin-declared heartbeat prevents premature stale drop", fs.existsSync(pin) && fs.existsSync(path.join(wd, a)) && out.keptPinned === 1, JSON.stringify(out));
     fs.rmSync(wd, { recursive: true, force: true });
   }
 

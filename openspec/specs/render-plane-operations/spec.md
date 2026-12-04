@@ -62,11 +62,19 @@
 
 ### Requirement: GC 死实例自愈与并发容错
 
-超过 3 个心跳未更新的 per-instance pin 文件、未信任哨兵与写临时文件 SHALL 被 GC 视为死实例遗留并回收，避免永久保护资产或使 GC 永久停摆。GC 在 `unlink` 每个候选前 MUST 重读 pin；期间新增的引用 MUST 救回该资产。单个候选的 `stat` 失败 MUST 跳过该项并继续，不得中断整轮。中断上传的 `.tmp`/`.part` 残留 SHALL 在宽松 TTL 后被回收；TTL 配置在 server 与 GC 两侧 MUST 同口径。
+超过 3 个心跳未更新的 per-instance pin 文件、未信任哨兵与写临时文件 SHALL 被 GC 视为死实例遗留并回收；当所有 pin 文件都明确陈旧（无活实例）时，GC SHALL 继续正常回收而非永久拒删。pin 文件 SHALL 自带写入方声明的心跳周期，GC 据此判陈旧，避免 server/GC 的 `VAAS_RENDER_PIN_HEARTBEAT_S` 不一致时误删活实例 pin。实例标识 SHALL 在多副本下唯一（默认 hostname+pid，可用 `VAAS_RENDER_INSTANCE_ID` 覆盖），避免容器内 pid 撞名互截 pin。GC 在 `unlink` 每个候选前 MUST 重读 pin；期间新增的引用 MUST 救回该资产。单个候选的 `stat` 失败 MUST 跳过该项并继续，不得中断整轮。中断上传的 `.tmp`/`.part` 残留 SHALL 在宽松 TTL 后被回收；TTL 配置在 server 与 GC 两侧 MUST 同口径。
 
 #### Scenario: 死实例遗留自愈
 - **WHEN** 某实例崩溃，留下超过 3 个心跳未更新的 pin 文件、哨兵或写临时文件
 - **THEN** GC 回收这些陈旧文件并恢复正常判定，资产不再被永久保护、GC 不再永久停摆
+
+#### Scenario: 仅死实例 pin 时可删
+- **WHEN** 资产目录只剩超过 3 个心跳未更新的死实例 pin 文件、没有任何活实例 pin
+- **THEN** GC 剔除陈旧文件后继续回收未被引用的超龄资产，不得因 `live=0` 永久拒删
+
+#### Scenario: 心跳 env 不一致不误删
+- **WHEN** server 声明的心跳周期长于 GC 进程的 `VAAS_RENDER_PIN_HEARTBEAT_S`
+- **THEN** GC 按 pin 文件内声明的心跳判陈旧，活实例 pin 与其资产保留
 
 #### Scenario: unlink 前新 pin 救回候选
 - **WHEN** GC 已选定一个超龄无引用候选，但在删除前该资产被新作业 pin
