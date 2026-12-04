@@ -1,6 +1,6 @@
 // render-seg.mjs — render ONE time-range [START, START+SECS) of a lemo-style page to an mp4.
 // Worker of the render-page capability; a fresh browser per invocation avoids the long-session
-// chromium leak. Env: LEMO_ROOT, FPS, START, SECS, CHROME, FFMPEG. argv[2] = style slug.
+// chromium leak. Env: LEMO_ROOT, FPS, START, SECS, SEGIDX, SEGDIR, CHROME, FFMPEG. argv[2] = style slug.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -40,6 +40,9 @@ for (let i = 0; i < n; i++) {
   if (i % 50 === 0) console.log("frame", i, "/", n);
 }
 await browser.close(); srv.close();
-const out = `${process.env.SEGDIR || "/tmp"}/seg-${String(START).padStart(4,"0")}.mp4`;
+// Name segments by their integer index (disc), never by the float START:
+// the collector matches /^seg-\d+\.mp4$/ and a float name (seg-27.75.mp4) would be dropped.
+const SEGIDX = Number(process.env.SEGIDX ?? 0);
+const out = `${process.env.SEGDIR || "/tmp"}/seg-${String(SEGIDX).padStart(4,"0")}.mp4`;
 execFileSync(process.env.FFMPEG || "ffmpeg", ["-y","-framerate",String(FPS),"-i",`${outdir}/f_%05d.jpg`,"-c:v","libx264","-pix_fmt","yuv420p","-movflags","+faststart",out],{stdio:"inherit"});
 console.log("SEG_OK", out);
