@@ -14,7 +14,7 @@ HyperFrames），取回成片字节：先 `PUT /v1/assets/<sha256>` 入库每个
                              X-Render-Ms / X-Warnings
 
 配置：`VAAS_RENDER_URL`（默认 http://127.0.0.1:8099）、
-`VAAS_RENDER_TIMEOUT_S`（默认 600）。失败抛 RenderPlaneError，消息带
+`VAAS_RENDER_TIMEOUT_S`（默认 660，略高于渲染面自身 600 的 timeoutS）。失败抛 RenderPlaneError，消息带
 「哪个端点 + 状态码 + error/phase/log_tail」或「连不上 + 该改哪个环境变量」。
 
 注意：本模块**尚未接进 render_video**（W4 才切流；当前 type 模式仍走
