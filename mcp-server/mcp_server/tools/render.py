@@ -477,7 +477,7 @@ def compose_storyboard(
             % (comp_meta["duration_s"], audio_p.suffix),
             1)
 
-    out_dir = ensure_directory("video", slug)
+    out_dir = ensure_directory("video", scoped)
     out_path = out_dir / f"{slug}.{format}"
     try:
         blob, headers = render_client.submit_render(
@@ -493,7 +493,7 @@ def compose_storyboard(
     probed_s = _ffprobe_seconds(out_path)
     duration_ms = int(probed_s * 1000) if probed_s else None
 
-    rel_path = get_relative_path("video", slug, f"{slug}.{format}")
+    rel_path = get_relative_path("video", scoped, f"{slug}.{format}")
     content_id = generate_id()
     metadata = {"kind": "video_compose", "duration_ms": duration_ms,
                 "scenes": len(scenes), "fps": fps, "size": size,
@@ -821,7 +821,8 @@ def _render_typed_video(type: str, script: str, inputs: Optional[dict],
         bgm_ref = "assets/bgm" + bgm_file.suffix
         assets.append((bgm_ref, bgm_file.read_bytes()))
 
-    out_dir = ensure_directory("video", target_slug)
+    disk_slug = scoped_asset_slug(target_slug, owner)
+    out_dir = ensure_directory("video", disk_slug)
     out_path = out_dir / f"{target_slug}.{(format or 'mp4')}"
     try:
         blob, headers = render_client.submit_render(
@@ -835,7 +836,7 @@ def _render_typed_video(type: str, script: str, inputs: Optional[dict],
     engine = headers.get("X-Engine") or headers.get("x-engine") or RENDER_ENGINE
     probed_s = _ffprobe_seconds(out_path)
     duration_ms = int(probed_s * 1000) if probed_s else None
-    rel_path = get_relative_path("video", target_slug, out_path.name)
+    rel_path = get_relative_path("video", disk_slug, out_path.name)
     # 并发同计划键：败者唯一约束 → 采纳先写入的行（不冒 500）
     content_id, _created = insert_asset_idempotent(
         type="video", slug=scoped_asset_slug(target_slug, owner),

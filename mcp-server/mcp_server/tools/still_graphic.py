@@ -165,9 +165,9 @@ def render_graphic(spec: dict, slug: Optional[str] = None, format: str = "png") 
     if replayed is not None:
         return replayed
 
-    out_dir = ensure_directory_rel("graphic", slug)
+    out_dir = ensure_directory_rel("graphic", scoped)
     out_path = out_dir / f"{slug}.png"
-    rel_path = get_relative_path("graphic", slug, out_path.name)
+    rel_path = get_relative_path("graphic", scoped, out_path.name)
 
     page_html = _wrap_graphic_html(html, theme_doc, size)
     _capture_graphic(page_html, size, out_path)

@@ -238,9 +238,9 @@ def render_chart(spec: dict, slug: Optional[str] = None, format: str = "png") ->
     if replayed is not None:
         return replayed
 
-    out_dir = ensure_directory_rel("chart", slug)
+    out_dir = ensure_directory_rel("chart", scoped)
     out_path = out_dir / f"{slug}.{fmt}"
-    rel_path = get_relative_path("chart", slug, out_path.name)
+    rel_path = get_relative_path("chart", scoped, out_path.name)
 
     html = _chart_html(option, size, theme_doc, fmt)
     _capture_chart(html, size, fmt, out_path)

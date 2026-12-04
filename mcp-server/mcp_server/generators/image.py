@@ -281,8 +281,10 @@ def generate(
         prefix = "".join(c for c in prefix if c.isalnum() or c == "-")
         slug = generate_slug(prefix or "image")
 
-    # Create output directory
-    output_dir = ensure_directory_rel("images", slug)
+    # Disk namespace matches the ledger slug: two tenants using the same
+    # deterministic slug must not share (and overwrite) one directory.
+    disk_slug = scoped_asset_slug(slug, ctx["owner"])
+    output_dir = ensure_directory_rel("images", disk_slug)
 
     # Build command
     cmd = [
@@ -344,11 +346,11 @@ def generate(
             if src_path != dst_path:
                 src_path.rename(dst_path)
 
-            file_paths.append(get_relative_path("images", slug, dst_name))
+            file_paths.append(get_relative_path("images", disk_slug, dst_name))
 
     # If no images in output, check if the output file exists
     if not file_paths and output_path.exists():
-        file_paths.append(get_relative_path("images", slug, f"{slug}_00.{output_format}"))
+        file_paths.append(get_relative_path("images", disk_slug, f"{slug}_00.{output_format}"))
 
     # Parameter honesty: a zero-image "success", a provider that ignored n, and
     # a container that differs from the requested format are all disclosed,

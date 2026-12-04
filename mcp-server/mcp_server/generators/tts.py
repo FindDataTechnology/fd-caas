@@ -224,8 +224,9 @@ def synthesize(
         else:
             slug = generate_slug("audio")
 
-    # Create output directory
-    output_dir = ensure_directory("audio", slug)
+    # Disk namespace matches the ledger slug (owner isolation on disk too).
+    disk_slug = scoped_asset_slug(slug, owner)
+    output_dir = ensure_directory("audio", disk_slug)
     audio_path = output_dir / f"{slug}.{format}"
     captions_path = output_dir / "captions.json" if enable_subtitles else None
 
@@ -310,7 +311,7 @@ def synthesize(
     content_id, _created = insert_asset_idempotent(
         type="audio",
         slug=scoped,
-        file_path=get_relative_path("audio", slug, f"{slug}.{format}"),
+        file_path=get_relative_path("audio", disk_slug, f"{slug}.{format}"),
         metadata=metadata,
         stage="rendered",
         owner=ctx["owner"],
@@ -320,10 +321,10 @@ def synthesize(
     result = {
         "id": content_id,
         "slug": scoped,
-        "file_path": get_relative_path("audio", slug, f"{slug}.{format}"),
+        "file_path": get_relative_path("audio", disk_slug, f"{slug}.{format}"),
         "duration_ms": duration_ms,
         "api_latency_ms": output.get("api_latency_ms"),
-        "captions_path": get_relative_path("audio", slug, "captions.json") if captions_path and captions_path.exists() else None,
+        "captions_path": get_relative_path("audio", disk_slug, "captions.json") if captions_path and captions_path.exists() else None,
         "captions_source": output.get("captions_source"),
         "segments": output.get("segments"),
         "voice": output.get("voice"),

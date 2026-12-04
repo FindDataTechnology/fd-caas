@@ -40,6 +40,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
+from ...db import scoped_asset_slug
 from ...utils import DOWNLOADS_DIR, VAAS_ROOT, ensure_directory_rel
 from ..composition import (AUDIO_TRACK_INDEX, BGM_TRACK_INDEX,
                            SUBTITLE_TRACK_INDEX, VISUAL_TRACK_INDEX,
@@ -219,11 +220,12 @@ def build_typed_storyboard(type_id: str, script: str, inputs: Optional[dict],
     else:
         segments = align_tts(raw, idem_base=plan_slug)
         # 逐段 TTS → 单一全轨（compose 的 -shortest 契约吃单文件）
-        audio_dir = ensure_directory_rel("audio", plan_slug)
+        audio_disk_slug = scoped_asset_slug(plan_slug, owner)
+        audio_dir = ensure_directory_rel("audio", audio_disk_slug)
         full_voice = concat_audio([s["audio_path"] for s in segments],
                                   DOWNLOADS_DIR / audio_dir / f"{plan_slug}.voice.mp3")
         voice_mode = "tts"
-        voice_ref = f"audio/{plan_slug}/{full_voice.name}"
+        voice_ref = f"audio/{audio_disk_slug}/{full_voice.name}"
         billing_tts = [
             {"name": s["name"], "chars": len(s["text"]),
              "duration_ms": round(s["duration_s"] * 1000),
@@ -359,11 +361,12 @@ def build_typed_composition(type_id: str, script: str, inputs: Optional[dict],
     else:
         segments = align_tts(raw, idem_base=plan_slug)
         # 逐段 TTS → 单一全轨（与 storyboard 路径同一产物口径）
-        audio_dir = ensure_directory_rel("audio", plan_slug)
+        audio_disk_slug = scoped_asset_slug(plan_slug, owner)
+        audio_dir = ensure_directory_rel("audio", audio_disk_slug)
         full_voice = concat_audio([s["audio_path"] for s in segments],
                                   DOWNLOADS_DIR / audio_dir / f"{plan_slug}.voice.mp3")
         voice_mode = "tts"
-        voice_ref = f"audio/{plan_slug}/{full_voice.name}"
+        voice_ref = f"audio/{audio_disk_slug}/{full_voice.name}"
         billing_tts = [
             {"name": s["name"], "chars": len(s["text"]),
              "duration_ms": round(s["duration_s"] * 1000),

@@ -129,17 +129,18 @@ def create_cover(
         _cover_html(title, subtitle, tags, width, height),
         load_theme(), (width, height))
 
-    out_dir = ensure_directory_rel("images", slug or title[:40])
+    owner = current_owner()
+    disk_slug = scoped_asset_slug(slug or title[:40], owner)
+    out_dir = ensure_directory_rel("images", disk_slug)
     filename = f"{slug or 'cover'}.png"
     out_path = out_dir / filename
     _capture_graphic(html, (width, height), out_path)
 
-    owner = current_owner()
     scoped = scoped_asset_slug(slug or f"cover-{title[:24]}", owner)
     content_id = generate_id()
     insert_content(
         id=content_id, type="image", slug=scoped,
-        file_path=get_relative_path("images", slug or title[:40], filename),
+        file_path=get_relative_path("images", disk_slug, filename),
         metadata={"title": title, "subtitle": subtitle, "tags": tags,
                   "orientation": orientation, "template": template,
                   "width": width, "height": height,
@@ -154,7 +155,7 @@ def create_cover(
                  1, "render", "local",
                  asset_id=content_id)
     result = {"id": content_id, "slug": scoped,
-              "file_path": get_relative_path("images", slug or title[:40], filename),
+              "file_path": get_relative_path("images", disk_slug, filename),
               "width": width, "height": height, "format": "png"}
     if is_hosted():
         from ..hosting import download_url

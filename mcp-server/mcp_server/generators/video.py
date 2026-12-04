@@ -185,8 +185,9 @@ def generate(
     first_frame = resolve_first_frame(first_frame, owner=owner)
     last_frame = resolve_first_frame(last_frame, owner=owner)
     slug = _slug_for(prompt, slug, "video")
+    disk_slug = scoped_asset_slug(slug, owner)
 
-    output_dir = ensure_directory_rel("videos", slug)
+    output_dir = ensure_directory_rel("videos", disk_slug)
     output_path = output_dir / f"{slug}.mp4"
     cmd = _build_cmd(prompt, output_path, duration, ratio, resolution,
                      first_frame, last_frame, wait, timeout)
@@ -220,7 +221,7 @@ def generate(
     content_id, _created = insert_asset_idempotent(
         type="video",
         slug=scoped_asset_slug(slug, owner),
-        file_path=get_relative_path("videos", slug, f"{slug}.mp4"),
+        file_path=get_relative_path("videos", disk_slug, f"{slug}.mp4"),
         metadata=metadata,
         stage=status,
         owner=owner,
@@ -230,7 +231,7 @@ def generate(
     result = {
         "id": content_id,
         "slug": scoped_asset_slug(slug, owner),
-        "file_path": get_relative_path("videos", slug, f"{slug}.mp4"),
+        "file_path": get_relative_path("videos", disk_slug, f"{slug}.mp4"),
         "status": status,
         "duration_sec": measured if measured is not None else duration,
         "model": output.get("model"),
@@ -267,7 +268,8 @@ def submit(
     first_frame = resolve_first_frame(first_frame, owner=owner)
     last_frame = resolve_first_frame(last_frame, owner=owner)
     slug = _slug_for(prompt, slug, "video")
-    output_dir = ensure_directory_rel("videos", slug)
+    disk_slug = scoped_asset_slug(slug, owner)
+    output_dir = ensure_directory_rel("videos", disk_slug)
     output_path = output_dir / f"{slug}.mp4"
 
     cmd = _build_cmd(prompt, output_path, duration, ratio, resolution,
@@ -313,7 +315,8 @@ def poll(job_id: str, owner: Optional[str] = None) -> dict:
 
     ctx = prepare("video", {})
     slug = job["slug"] or job_id
-    output_path = ensure_directory_rel("videos", slug) / f"{slug}.mp4"
+    disk_slug = scoped_asset_slug(slug, job["owner"])
+    output_path = ensure_directory_rel("videos", disk_slug) / f"{slug}.mp4"
 
     cmd = [
         "python", str(LITELLM_BRIDGE), "video",
@@ -352,7 +355,7 @@ def poll(job_id: str, owner: Optional[str] = None) -> dict:
 
     status = output.get("status")
     if status in ("succeeded", "completed", "success", "done"):
-        rel = get_relative_path("videos", slug, f"{slug}.mp4") if output.get("local_path") else ""
+        rel = get_relative_path("videos", disk_slug, f"{slug}.mp4") if output.get("local_path") else ""
         # Bill measured seconds from the downloaded artifact, never the
         # hardcoded 5s or the upstream self-report.
         measured = _probe_video_seconds(output_path) if rel else None

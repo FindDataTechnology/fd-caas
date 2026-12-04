@@ -411,9 +411,9 @@ def render_document(source: str, format, template: Optional[str] = None,
             products.append(replayed)
             continue
 
-        out_dir = ensure_directory_rel("doc", pslug)
+        out_dir = ensure_directory_rel("doc", scoped)
         out_path = out_dir / f"{pslug}.{'pdf' if fmt == 'pdf' else 'png'}"
-        rel_path = get_relative_path("doc", pslug, out_path.name)
+        rel_path = get_relative_path("doc", scoped, out_path.name)
 
         meta = {"kind": "doc_render", "format": fmt, "template": template_id,
                 "source_kind": source_kind, "generator": "playwright+chromium"}

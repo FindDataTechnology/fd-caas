@@ -121,13 +121,12 @@ def assemble(
     if not slug:
         slug = f"assemble-{hashlib.sha256(plan_key.encode()).hexdigest()[:12]}"
 
-    out_dir = ensure_directory("audio", slug)
-    out_path = out_dir / f"{slug}.{format}"
-
     # ── Plan-level replay: same slug + owner + intact file → no re-synthesis,
     # no re-billing. A failed/partial record is deleted and regenerated.
     owner = current_owner()
     scoped = scoped_asset_slug(slug, owner)
+    out_dir = ensure_directory("audio", scoped)
+    out_path = out_dir / f"{slug}.{format}"
     replay = get_asset_by_slug(scoped, owner=owner)
     if replay is not None:
         rel = replay.get("file_path") or ""
@@ -219,7 +218,7 @@ def assemble(
         id=content_id,
         type="audio",
         slug=scoped,
-        file_path=get_relative_path("audio", slug, f"{slug}.{format}"),
+        file_path=get_relative_path("audio", scoped, f"{slug}.{format}"),
         metadata={
             "kind": "voiceover_assembly",
             "segments": per_result,
@@ -245,7 +244,7 @@ def assemble(
     return {
         "id": content_id,
         "slug": scoped,
-        "file_path": get_relative_path("audio", slug, f"{slug}.{format}"),
+        "file_path": get_relative_path("audio", scoped, f"{slug}.{format}"),
         "duration_ms": assembled_ms,
         "target_duration_ms": total_target_ms,
         "count": len(per_result),
