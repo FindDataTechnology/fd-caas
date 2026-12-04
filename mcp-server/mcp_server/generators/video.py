@@ -336,7 +336,8 @@ def poll(job_id: str, owner: Optional[str] = None) -> dict:
             view["last_poll_error"] = str(err)[:300]
             view["note"] = "job stays running after a transient poll failure; keep polling, do not resubmit"
             return view
-        update_job(job_id, status="failed", error=str(err)[:500])
+        update_job(job_id, status="failed", error=str(err)[:500],
+                   expected_status="running")
         return _job_view(get_job(job_id, owner=owner))
 
     try:
@@ -362,7 +363,8 @@ def poll(job_id: str, owner: Optional[str] = None) -> dict:
                 or measured is None:
             update_job(job_id, status="failed",
                        error="artifact_missing: upstream reported success but the "
-                             "video file is missing, empty, or unreadable")
+                             "video file is missing, empty, or unreadable",
+                       expected_status="running")
             return _job_view(get_job(job_id, owner=owner))
         duration_source = "measured"
         metadata = {"provider_task_id": job["provider_task_id"],
@@ -385,7 +387,11 @@ def poll(job_id: str, owner: Optional[str] = None) -> dict:
         if not created:
             metadata["replayed"] = True
             metadata["requested_new_asset_id"] = generate_id()
-        update_job(job_id, status="succeeded", asset_id=asset_id)
+        # Atomic claim: exactly one concurrent poller transitions the job and
+        # bills it. The loser returns the winner's terminal view uncharged.
+        if not update_job(job_id, status="succeeded", asset_id=asset_id,
+                          expected_status="running"):
+            return _job_view(get_job(job_id, owner=owner))
         extras = finish(ctx, "generate_video_submit", ctx["resolved"].get("provider") or "volcengine",
                         None, float(measured), "second", asset_id)
         view = _job_view(get_job(job_id, owner=owner))
@@ -393,7 +399,8 @@ def poll(job_id: str, owner: Optional[str] = None) -> dict:
         return view
     if status in ("failed", "error", "cancelled"):
         update_job(job_id, status="failed",
-                   error=str(output.get("error") or status)[:500])
+                   error=str(output.get("error") or status)[:500],
+                   expected_status="running")
     return _job_view(get_job(job_id, owner=owner))
 
 

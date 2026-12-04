@@ -484,7 +484,14 @@ def update_job(
     status: Optional[str] = None,
     asset_id: Optional[str] = None,
     error: Optional[str] = None,
-) -> None:
+    expected_status: Optional[str] = None,
+) -> bool:
+    """Update a job; returns True when the row matched.
+
+    `expected_status` makes the transition a compare-and-set: only a job still
+    in that status is updated. Concurrent pollers use it to claim the terminal
+    state exactly once, so a job is never finalized (or billed) twice.
+    """
     sets, params = ["updated_at = CURRENT_TIMESTAMP"], []
     if status is not None:
         sets.append("status = ?")
@@ -496,10 +503,15 @@ def update_job(
         sets.append("error = ?")
         params.append(error)
     params.append(job_id)
+    where = "id = ?"
+    if expected_status is not None:
+        where += " AND status = ?"
+        params.append(expected_status)
     conn = get_connection()
-    conn.execute(f"UPDATE generation_jobs SET {', '.join(sets)} WHERE id = ?", params)
+    cur = conn.execute(f"UPDATE generation_jobs SET {', '.join(sets)} WHERE {where}", params)
     conn.commit()
     conn.close()
+    return cur.rowcount == 1
 
 
 def expire_stale_jobs(now: Optional[datetime] = None) -> int:
