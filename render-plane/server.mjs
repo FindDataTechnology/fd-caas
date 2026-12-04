@@ -719,14 +719,26 @@ function killGroup(pid, sig) {
 // ── 资产目录配额 / TTL / 引用保护 ────────────────────────────────────────────
 const activeAssetRefs = new Map(); // sha -> active job count
 
+// GC 是独立进程（宿主/容器内），看不到内存引用表；落一份 pin 清单供其删除前查。
+const ASSET_PINS = path.join(ASSET_DIR, '.pinned');
+function persistAssetRefs() {
+  try {
+    const tmp = `${ASSET_PINS}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, [...activeAssetRefs.keys()].join('\n'));
+    fs.renameSync(tmp, ASSET_PINS);
+  } catch { /* 目录未就绪：GC 读不到 pins 即不删，保守 */ }
+}
+
 export function markAssetRef(sha) {
   activeAssetRefs.set(sha, (activeAssetRefs.get(sha) || 0) + 1);
+  persistAssetRefs();
 }
 
 export function releaseAssetRef(sha) {
   const n = (activeAssetRefs.get(sha) || 0) - 1;
   if (n <= 0) activeAssetRefs.delete(sha);
   else activeAssetRefs.set(sha, n);
+  persistAssetRefs();
 }
 
 function assetEntriesOnDisk() {

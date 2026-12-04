@@ -58,6 +58,7 @@ jobs:
           node render-plane/test/auth.mjs
           node render-plane/test/asset-quota.mjs
           node render-plane/test/asset-queue-pin.mjs
+          node render-plane/test/gc-reference-aware.mjs
           node render-page/test/paths.mjs
           node render-page/test/concurrency.mjs
           node render-page/test/selftest.mjs

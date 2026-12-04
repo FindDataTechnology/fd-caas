@@ -27,6 +27,7 @@ RUN PUPPETEER_SKIP_DOWNLOAD=1 npm ci --omit=dev \
       --registry=https://registry.npmmirror.com --no-audit --no-fund
 
 COPY server.mjs ./
+COPY deploy/gc-assets.mjs ./gc-assets.mjs
 
 # 引擎与运行时定位（全部指向镜像内既有二进制；禁 CDN、禁遥测、禁自动安装）
 ENV HYPERFRAMES_BROWSER_PATH=/usr/bin/chromium \
