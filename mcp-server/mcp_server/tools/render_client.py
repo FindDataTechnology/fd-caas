@@ -14,7 +14,7 @@ HyperFrames），取回成片字节：先 `PUT /v1/assets/<sha256>` 入库每个
                              X-Render-Ms / X-Warnings
 
 配置：`VAAS_RENDER_URL`（默认 http://127.0.0.1:8099）、
-`VAAS_RENDER_TIMEOUT_S`（默认 660，略高于渲染面自身 600 的 timeoutS）。失败抛 RenderPlaneError，消息带
+`VAAS_RENDER_TIMEOUT_S`（默认 20000，覆盖排队窗口 + 单次渲染；见下方注释）。失败抛 RenderPlaneError，消息带
 「哪个端点 + 状态码 + error/phase/log_tail」或「连不上 + 该改哪个环境变量」。
 
 注意：本模块**尚未接进 render_video**（W4 才切流；当前 type 模式仍走
@@ -35,10 +35,13 @@ __all__ = ["RenderPlaneError", "submit_render", "DEFAULT_BASE_URL",
            "DEFAULT_TIMEOUT_S"]
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8099"
-# Client budget must exceed the render plane's own VAAS_RENDER_TIMEOUT_S
-# (default 600) so a slow-but-successful render returns before the client
-# gives up and mistakenly looks like a failure.
-DEFAULT_TIMEOUT_S = 660.0
+# Must cover the render plane's worst-case service time, not just one render:
+# shipped defaults are VAAS_RENDER_TIMEOUT_S=600, QUEUE_MAX=32; deployment runs
+# MAX_CONCURRENCY=3, but 3.8GB nodes use 1 ⇒ a deeply queued job can wait
+# (32+1)*600 = 19800s before the engine even starts. A shorter client timeout
+# would abort a job that is still going to succeed. Raise this if the deployed
+# queue/concurrency/timeout product is larger.
+DEFAULT_TIMEOUT_S = 20000.0
 
 
 class RenderPlaneError(RuntimeError):
@@ -59,9 +62,10 @@ class RenderPlaneError(RuntimeError):
             return self._retryable_override
         if self.timed_out:
             return False  # 已发出、可能仍在上游跑：不自动重试
-        # 不可达（连接前失败，status None）、限流 429、网关类 5xx 可换实例重试；
-        # 400（composition 不合规）/413（过大）/响应身份不符 重试无意义
-        return self.status is None or self.status in (429, 500, 502, 503, 504)
+        # 不可达（连接前失败，status None）、限流 429、网关类 502/503 可换实例重试；
+        # 504=引擎超时（同 job 重投只会再跑满一个 timeoutS）、400/413、身份不符
+        # 重试无意义。
+        return self.status is None or self.status in (429, 500, 502, 503)
 
 
 def _header(headers: dict, name: str) -> Optional[str]:
@@ -70,6 +74,19 @@ def _header(headers: dict, name: str) -> Optional[str]:
         if key.lower() == name.lower():
             return value
     return None
+
+
+def _expected_job_header(job_id: str) -> str:
+    """Mirror the render plane's X-Job-Id rule exactly.
+
+    server.mjs sends the raw value when it is printable ASCII (which includes a
+    literal '%'), and encodeURIComponent() otherwise. Decoding unconditionally
+    would turn a literal 'v100%25' into 'v100%'; compare against the same rule
+    instead of decoding.
+    """
+    if all(0x20 <= ord(ch) <= 0x7e for ch in job_id):
+        return job_id
+    return urllib.parse.quote(job_id, safe="!*'()")
 
 
 def _validate_identity(data: bytes, headers: dict, job_id: str,
@@ -81,10 +98,10 @@ def _validate_identity(data: bytes, headers: dict, job_id: str,
         raise RenderPlaneError(
             "render plane response missing X-Job-Id/X-Format — refusing to "
             "accept an unidentified artifact", retryable=False)
-    # 服务端对非 ASCII job_id 做百分号编码（header 只允许 latin1）
-    if urllib.parse.unquote(got_job).strip() != job_id.strip():
+    # Do not echo job ids in the error (caller-supplied slugs may carry PII).
+    if got_job.strip() != _expected_job_header(job_id.strip()):
         raise RenderPlaneError(
-            f"render plane returned job {got_job!r}, expected {job_id!r} — "
+            "render plane response job id does not match the requested job — "
             "wrong route/cache; refusing to store another job's output",
             retryable=False)
     if got_fmt.strip().lower() != fmt.strip().lower():

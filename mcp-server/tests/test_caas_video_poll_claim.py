@@ -68,6 +68,49 @@ def test_concurrent_polls_bill_once(monkeypatch, tmp_path):
     assert get_job(job_id)["status"] == "succeeded"
 
 
+def test_replayed_artifact_is_not_rebilled(monkeypatch, tmp_path):
+    """A new job whose slug already has an asset must not bill the artifact again."""
+    from mcp_server.generators import video as vmod
+    from mcp_server.db import insert_asset
+    monkeypatch.setattr(vmod, "ensure_directory_rel", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(vmod, "_probe_video_seconds", lambda p: 5.0)
+    out = tmp_path / "c3.mp4"
+    out.write_bytes(b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64)
+    # The artifact already exists (created/billed by an earlier job).
+    insert_asset(type="video", slug="alice--c3", file_path="videos/alice--c3/c3.mp4",
+                 metadata={"duration_sec": 5.0}, stage="rendered", owner="alice")
+    job_id = insert_job(owner="alice", kind="video", provider_task_id="tid-c3", slug="c3")
+    monkeypatch.setattr(vmod, "run_bridge", lambda *a, **k: json.dumps({
+        "ok": True, "status": "succeeded", "local_path": str(out),
+        "video_url": "https://cdn/v.mp4"}))
+    vmod.poll(job_id, owner="alice")
+    assert _usage_rows() == [], "replayed artifact was billed again"
+
+
+def test_generate_replayed_slug_not_rebilled(monkeypatch, tmp_path):
+    """generate() must bill only the call that creates the asset row."""
+    from mcp_server.generators import video as vmod
+    billed = []
+
+    def fake_bridge(cmd, ctx):
+        out = Path(cmd[cmd.index("--output") + 1])
+        out.write_bytes(b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64)
+        return json.dumps({"model": "m"})
+
+    monkeypatch.setattr(vmod, "prepare", lambda *a, **k: {
+        "owner": "alice", "resolved": {"provider": "volcengine"}})
+    monkeypatch.setattr(vmod, "resolve_first_frame", lambda f, owner=None: f)
+    monkeypatch.setattr(vmod, "ensure_directory_rel", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(vmod, "run_bridge", fake_bridge)
+    monkeypatch.setattr(vmod, "_probe_video_seconds", lambda p: 5.0)
+    monkeypatch.setattr(vmod, "finish", lambda *a, **k: billed.append(1) or {})
+
+    vmod.generate(prompt="x", slug="g1")
+    assert len(billed) == 1
+    vmod.generate(prompt="x", slug="g1")  # deterministic replay, same artifact
+    assert len(billed) == 1, "replayed generate() billed again"
+
+
 def test_terminal_transition_is_conditional():
     from mcp_server.db import update_job
     job_id = insert_job(owner="alice", kind="video", provider_task_id="tid-c2")

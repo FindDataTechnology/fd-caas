@@ -52,9 +52,12 @@ def _stub_render_plane(request, monkeypatch):
     """默认打桩渲染面；`real_render` 标记的用例走真实 HTTP。"""
     if request.node.get_closest_marker("real_render"):
         return None
-    from mcp_server.tools import render_client
+    from mcp_server.tools import render_client, render as render_mod
     fake = FakeRenderPlane()
     monkeypatch.setattr(render_client, "submit_render", fake, raising=True)
+    # Fake artifacts are ftyp+zeros, not real decodable media; skip the full
+    # ffmpeg decode here (a real-decode fixture lives in test_render_client_safety).
+    monkeypatch.setattr(render_mod, "_full_decode_ok", lambda path: True)
     request.node._vaas_fake_plane = fake
     return fake
 

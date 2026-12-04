@@ -40,7 +40,7 @@ const child = spawn(process.execPath, [SERVER], {
     VAAS_RENDER_WORKDIR: workdir,
     VAAS_RENDER_TOKEN: TOKEN,
     VAAS_RENDER_RATE_PER_MIN: "1000",
-    VAAS_RENDER_MAX_CONCURRENCY: "1",
+    VAAS_RENDER_MAX_CONCURRENCY: "3",
     VAAS_RENDER_QUEUE_MAX: "4",
     VAAS_RENDER_BIN: path.join(HERE, "fake-engine.mjs"),
     FAKE_ENGINE_MS: "900",

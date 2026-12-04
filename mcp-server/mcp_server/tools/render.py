@@ -36,11 +36,13 @@ subprocess 分支与 ADR-0004 hosted carve-out 已移除。
 """
 
 import base64
+import hashlib
 import json
 import mimetypes
 import os
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 from typing import Optional
 
@@ -342,14 +344,14 @@ def _assert_scenes_offline(scene_htmls: list[str], scenes: list[dict]) -> None:
 
 
 _DECODABLE_FORMATS = ("mp4", "mov", "webm")
+_DIR_FORMATS = ("png-sequence", "hls")
 
 
 def _video_blob_ok(data: bytes, fmt: str) -> bool:
     """Non-empty and carries the container magic bytes for the target format.
 
-    Guards against a 200 HTML error page or a truncated stream being stored as
-    a finished video. Unknown/archive formats (png-sequence/hls) only need to
-    be non-empty — the plane already rejects an empty artifact.
+    Guards against a 200 HTML error page or a truncated stream before any bytes
+    are written. Directory formats are checked structurally after landing.
     """
     if not data:
         return False
@@ -363,8 +365,32 @@ def _video_blob_ok(data: bytes, fmt: str) -> bool:
     return True
 
 
-def _render_output_valid(path: Path, fmt: str) -> bool:
-    """An on-disk artifact is replay-worthy only if it is a real, decodable file."""
+def _full_decode_ok(path: Path) -> Optional[bool]:
+    """Actually decode every packet; None when ffmpeg is unavailable.
+
+    `ffprobe format=duration` can exit 0 on a truncated faststart file (moov is
+    in front), so it is not sufficient. A null-output decode fails on truncation.
+    """
+    if shutil.which("ffmpeg") is None:
+        return None  # cannot judge; caller falls back to probe-only
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"],
+        capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _artifact_ok(path: Path, fmt: str,
+                 want_sha: Optional[str] = None) -> bool:
+    """A landed artifact is real: non-empty, correct container/decode, and
+    (when a digest was recorded) byte-identical to what was produced."""
     try:
         if path.stat().st_size <= 0:
             return False
@@ -372,11 +398,29 @@ def _render_output_valid(path: Path, fmt: str) -> bool:
             head = fh.read(16)
     except OSError:
         return False
-    if not _video_blob_ok(head, fmt):
+    fmt = (fmt or "mp4").lower()
+    if fmt in _DIR_FORMATS:
+        # png-sequence / hls are tarred by the plane: require a real archive.
+        try:
+            if not tarfile.is_tarfile(path):
+                return False
+        except OSError:
+            return False
+    elif not _video_blob_ok(head, fmt):
         return False
-    if (fmt or "mp4").lower() in _DECODABLE_FORMATS:
+    if fmt in _DECODABLE_FORMATS:
         probed = _ffprobe_seconds(path)
-        return bool(probed and probed > 0)
+        if not (probed and probed > 0):
+            return False
+        decoded = _full_decode_ok(path)
+        if decoded is False:
+            return False
+    if want_sha is not None:
+        try:
+            if _file_sha256(path) != want_sha:
+                return False
+        except OSError:
+            return False
     return True
 
 
@@ -398,7 +442,8 @@ def _replay_existing(scoped: str, owner: str, format: str) -> Optional[dict]:
         delete_asset(replay["id"], owner=owner)
         return None
     if (replay.get("stage") != "failed" and rel
-            and _render_output_valid(VAAS_ROOT / "downloads" / rel, format)):
+            and _artifact_ok(VAAS_ROOT / "downloads" / rel, format,
+                             want_sha=meta.get("sha256"))):
         result = {
             "id": replay["id"], "slug": replay["slug"], "file_path": rel,
             "duration_ms": meta.get("duration_ms"),
@@ -531,21 +576,28 @@ def compose_storyboard(
         raise RuntimeError(
             f"render plane returned an empty/invalid {format} artifact — "
             "not storing or billing it")
-    out_path.write_bytes(blob)
-
     total_frames = int(round(comp_meta["duration_s"] * fps))
     engine = headers.get("X-Engine") or headers.get("x-engine") or RENDER_ENGINE
 
+    # Probe/decode a temp file first; only a fully valid artifact is promoted.
+    # Any failure removes the temp, so no orphan lands in the output dir.
+    tmp_path = out_path.with_name(out_path.name + ".part")
+    try:
+        tmp_path.write_bytes(blob)
+        if not _artifact_ok(tmp_path, format):
+            raise RuntimeError(
+                "render plane returned an empty/invalid/undecodable artifact — "
+                "not storing or billing it")
+        os.replace(tmp_path, out_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
     probed_s = _ffprobe_seconds(out_path)
-    if (format or "mp4").lower() in _DECODABLE_FORMATS and not probed_s:
-        try:
-            out_path.unlink()
-        except OSError:
-            pass
-        raise RuntimeError(
-            "render plane returned an undecodable artifact — not storing or "
-            "billing it")
     duration_ms = int(probed_s * 1000) if probed_s else None
+    sha256 = _file_sha256(out_path)
 
     rel_path = get_relative_path("video", scoped, f"{slug}.{format}")
     content_id = generate_id()
@@ -553,6 +605,7 @@ def compose_storyboard(
                 "scenes": len(scenes), "fps": fps, "size": size,
                 "frames": total_frames, "voice": bool(audio_p),
                 "format": format,
+                "sha256": sha256,
                 "generator": engine, "engine": engine, "deterministic": True}
     if bgm is not None:
         metadata["bgm"] = {**_bgm_signature(bgm),
@@ -890,19 +943,25 @@ def _render_typed_video(type: str, script: str, inputs: Optional[dict],
         raise RuntimeError(
             f"render plane returned an empty/invalid {format or 'mp4'} "
             "artifact — not storing or billing it")
-    out_path.write_bytes(blob)
-
     engine = headers.get("X-Engine") or headers.get("x-engine") or RENDER_ENGINE
+    # Probe/decode a temp file first; only a valid artifact is promoted.
+    tmp_path = out_path.with_name(out_path.name + ".part")
+    try:
+        tmp_path.write_bytes(blob)
+        if not _artifact_ok(tmp_path, format or "mp4"):
+            raise RuntimeError(
+                "render plane returned an empty/invalid/undecodable artifact — "
+                "not storing or billing it")
+        os.replace(tmp_path, out_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
     probed_s = _ffprobe_seconds(out_path)
-    if (format or "mp4").lower() in _DECODABLE_FORMATS and not probed_s:
-        try:
-            out_path.unlink()
-        except OSError:
-            pass
-        raise RuntimeError(
-            "render plane returned an undecodable artifact — not storing or "
-            "billing it")
     duration_ms = int(probed_s * 1000) if probed_s else None
+    sha256 = _file_sha256(out_path)
     rel_path = get_relative_path("video", disk_slug, out_path.name)
     # 并发同计划键：败者唯一约束 → 采纳先写入的行（不冒 500）
     content_id, _created = insert_asset_idempotent(
@@ -911,7 +970,7 @@ def _render_typed_video(type: str, script: str, inputs: Optional[dict],
         metadata={**{"kind": "typed_video", "type": type, "engine": engine,
                      "generator": engine, "duration_ms": duration_ms,
                      "size": meta.get("size"), "fps": fps or FPS_DEFAULT,
-                     "format": format or "mp4",
+                     "format": format or "mp4", "sha256": sha256,
                      "deterministic": True},
                   **({"bgm": {**_bgm_signature(bgm_spec),
                               "title": bgm_spec.get("title"),

@@ -9,6 +9,7 @@ The two HTTP-header / timeout changes are exercised in test_composition.py
 where the fake render-plane server lives.
 """
 
+import hashlib
 import sys
 from pathlib import Path
 
@@ -154,3 +155,52 @@ def test_different_slugs_both_billed(monkeypatch, hermetic_fs):
     render_mod.compose_storyboard(SB, slug="slug-a", format="mp4")
     render_mod.compose_storyboard(SB, slug="slug-b", format="mp4")
     assert _usage_count() == 2
+
+
+# ── #1 review follow-ups ───────────────────────────────────────────────────
+
+def test_sha_mismatch_not_replayed(monkeypatch, hermetic_fs):
+    """A recorded digest that no longer matches the file must force a re-render."""
+    path = hermetic_fs["downloads"] / "video" / "sha-mismatch.mp4"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(VALID_MP4)
+    monkeypatch.setattr(render_mod, "_ffprobe_seconds", lambda p: 3.5)
+    assert not render_mod._artifact_ok(path, "mp4", want_sha="0" * 64)
+    assert render_mod._artifact_ok(
+        path, "mp4", want_sha=hashlib.sha256(VALID_MP4).hexdigest())
+
+
+def test_dir_format_requires_real_tar(monkeypatch, hermetic_fs):
+    junk = hermetic_fs["downloads"] / "video" / "junk.tar"
+    junk.parent.mkdir(parents=True, exist_ok=True)
+    junk.write_bytes(b"<html>not a tar</html>")
+    assert not render_mod._artifact_ok(junk, "png-sequence")
+    import tarfile
+    good = hermetic_fs["downloads"] / "video" / "good.tar"
+    with tarfile.open(good, "w") as tf:
+        tf.add(junk, arcname="frame.png")
+    assert render_mod._artifact_ok(good, "png-sequence")
+
+
+@pytest.mark.real_render
+def test_truncated_faststart_mp4_fails_real_decode(tmp_path):
+    """Real ffmpeg: a truncated faststart mp4 passes format=duration but must
+    be rejected by the full-decode check."""
+    import shutil
+    import subprocess
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("ffmpeg/ffprobe unavailable")
+    full = tmp_path / "full.mp4"
+    enc = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+         "testsrc=size=160x120:rate=10", "-t", "2", "-c:v", "libx264",
+         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(full)],
+        capture_output=True, text=True)
+    if enc.returncode != 0 or not full.is_file():
+        pytest.skip(f"cannot encode a test mp4: {enc.stderr[:200]}")
+    assert render_mod._artifact_ok(full, "mp4")
+    trunc = tmp_path / "trunc.mp4"
+    data = full.read_bytes()
+    trunc.write_bytes(data[: max(1024, int(len(data) * 0.5))])
+    # sanity: the cheap probe may still exit 0 on a faststart truncation
+    assert not render_mod._artifact_ok(trunc, "mp4")

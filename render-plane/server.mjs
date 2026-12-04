@@ -383,6 +383,12 @@ class ResultCache {
 
 const cache = new ResultCache(cfg.cacheMaxEntries, cfg.cacheMaxBytes);
 
+// Identical in-flight jobs (same cacheKey) wait for the first instead of
+// starting a second engine run. Works at any maxConcurrency; sharing relies on
+// the result fitting the cache (shortcut: artifacts > cacheMaxBytes re-render
+// for the waiter, which is rare for rendered video).
+const inflight = new Map();
+
 // ── 作业计数 / 调试 ─────────────────────────────────────────────────────────
 const stats = { active: 0, done: 0, failed: 0, timedOut: 0 };
 let lastChildEnvKeys = null;
@@ -1013,6 +1019,26 @@ async function handleRender(req, res) {
     return;
   }
 
+  // Join an in-flight identical job (any maxConcurrency): wait for the leader,
+  // then serve its cached result. If the leader could not cache (artifact over
+  // cacheMaxBytes, or it failed), fall through and render ourselves.
+  const prior = inflight.get(cacheKey);
+  if (prior) {
+    await prior.catch(() => {});
+    const shared = cache.get(cacheKey);
+    if (shared) {
+      stats.done += 1;
+      await sendBuffer(res, shared.buf, {
+        mime: shared.mime,
+        extra: { ...shared.headers, 'X-Cache': 'hit' },
+      });
+      return;
+    }
+  }
+  let releaseInflight;
+  inflight.set(cacheKey, new Promise((resolve) => { releaseInflight = resolve; }));
+  try {
+
   // 入队即 pin：排在 sem.acquire() 之前的作业，其素材已不能承受配额淘汰，
   // 否则排队窗口内的一次 PUT 会驱逐它、作业起来后 placeAssets 报 vanished。
   const refShas = [...new Set(assetEntries.map((a) => a.sha256))];
@@ -1031,10 +1057,8 @@ async function handleRender(req, res) {
     return;
   }
 
-  // 同一 job 的并发请求：排队等到 sem 时先手通常已完成并写入结果缓存，
-  // 复查一次即可复用，绝不为同一 job 起第二份渲染。
-  // shortcut: 依赖默认 maxConcurrency=1 且产物可缓存（<=cacheMaxBytes）；
-  // 调高并发或大产物时需改为 in-flight promise 去重。
+  // Secondary guard: a same-key leader may have completed between our cache
+  // miss and acquiring the slot; reuse its result instead of re-rendering.
   const raced = cache.get(cacheKey);
   if (raced) {
     stats.done += 1;
@@ -1236,6 +1260,10 @@ async function handleRender(req, res) {
     stats.active = Math.max(0, stats.active - 1);
     for (const s of refShas) releaseAssetRef(s);
     sem.release();
+  }
+  } finally {
+    inflight.delete(cacheKey);
+    releaseInflight();
   }
 }
 

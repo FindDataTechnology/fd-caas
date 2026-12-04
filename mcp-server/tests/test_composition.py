@@ -409,6 +409,14 @@ class TestSpecValidation:
 class _Plane:
     """最小渲染面桩：记录 PUT/POST，按 state['status'] 返回成片或错误体。"""
 
+    @staticmethod
+    def _job_header(job):
+        # Mirror server.mjs: raw printable ASCII, else encodeURIComponent.
+        if all(0x20 <= ord(ch) <= 0x7e for ch in job):
+            return job
+        import urllib.parse
+        return urllib.parse.quote(job, safe="!*'()")
+
     def __init__(self):
         self.puts = []
         self.posts = []
@@ -451,7 +459,7 @@ class _Plane:
                         self.send_header("X-Engine", "hyperframes@0.9.26")
                         self.send_header(
                             "X-Job-Id",
-                            plane.job_id_override or req["job_id"])
+                            plane.job_id_override or plane._job_header(req["job_id"]))
                         self.send_header(
                             "X-Format", plane.format_override or req["format"])
                     self.send_header("Content-Length", str(len(payload)))
@@ -594,6 +602,23 @@ class TestRenderClient:
         assert data == b"fake-mp4-bytes"
         assert headers["X-Job-Id"] == "mine"
         assert headers["X-Format"] == "mp4"
+
+    def test_percent_in_slug_not_misdecoded(self):
+        """A literal '%25' is printable ASCII (sent raw), not percent-encoded."""
+        with _Plane() as plane:
+            data, _ = render_client.submit_render(
+                "<html>x</html>", None, job_id="v100%25", format="mp4",
+                base_url=plane.base_url)
+        assert data == b"fake-mp4-bytes"
+
+    def test_unicode_slug_roundtrip(self):
+        """Non-ASCII job ids are encodeURIComponent'd by the plane and must match."""
+        with _Plane() as plane:
+            data, headers = render_client.submit_render(
+                "<html>x</html>", None, job_id="中文作业", format="mp4",
+                base_url=plane.base_url)
+        assert data == b"fake-mp4-bytes"
+        assert headers["X-Job-Id"].startswith("%E4")
 
 
 @pytest.mark.real_render  # 自带假 HTTP 服务，不走 autouse 打桩

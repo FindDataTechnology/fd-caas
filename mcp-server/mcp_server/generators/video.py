@@ -240,8 +240,11 @@ def generate(
         "duration_sec": measured if measured is not None else duration,
         "model": output.get("model"),
     }
-    result.update(finish(ctx, "generate_video", ctx["resolved"].get("provider") or "volcengine",
-                         output.get("model"), seconds, "second", content_id))
+    if _created:  # replay of an existing artifact must not bill again
+        result.update(finish(
+            ctx, "generate_video",
+            ctx["resolved"].get("provider") or "volcengine",
+            output.get("model"), seconds, "second", content_id))
     return result
 
 
@@ -394,13 +397,17 @@ def poll(job_id: str, owner: Optional[str] = None) -> dict:
         if not created:
             metadata["replayed"] = True
             metadata["requested_new_asset_id"] = generate_id()
-        # Atomic claim: exactly one concurrent poller transitions the job and
-        # bills it. The loser returns the winner's terminal view uncharged.
+        # Bill the artifact once: only the call that created the asset row.
+        extras = {}
+        if created:
+            extras = finish(ctx, "generate_video_submit",
+                            ctx["resolved"].get("provider") or "volcengine",
+                            None, float(measured), "second", asset_id)
+        # Atomic claim: exactly one concurrent poller transitions the job. The
+        # loser returns the winner's terminal view uncharged.
         if not update_job(job_id, status="succeeded", asset_id=asset_id,
                           expected_status="running"):
             return _job_view(get_job(job_id, owner=owner))
-        extras = finish(ctx, "generate_video_submit", ctx["resolved"].get("provider") or "volcengine",
-                        None, float(measured), "second", asset_id)
         view = _job_view(get_job(job_id, owner=owner))
         view.update({"asset_id": asset_id, "duration_sec": measured, **extras})
         return view
