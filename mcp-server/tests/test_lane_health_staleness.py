@@ -83,3 +83,99 @@ def test_lane_down_predicate_unaffected(monkeypatch):
     _with_ledger(monkeypatch, {"image.ciyuan": {"health": "down", "last_verified": _iso(99)}})
     assert lh.lane_down("image", "ciyuan") is True
     assert lh.lane_down("image", "volcengine") is False  # unknown ≠ down
+
+
+# ── fix-lane-health-stale-down-reverify ────────────────────────────────────
+# stale down 不再在调上游前硬拒：先把这次真实调用当重验，结果写回台账。
+# fresh down 仍然直接拒绝（避免每次请求烧探测）。
+
+def _isolated_ledger(monkeypatch, tmp_path, lanes=None):
+    import json
+    path = tmp_path / "lane_health.json"
+    path.write_text(json.dumps({"lanes": lanes or {}}), encoding="utf-8")
+    monkeypatch.setattr(lh, "_HEALTH_PATH", path)
+    monkeypatch.setattr(lh, "_OVERRIDES", {})
+    lh.load_lane_health.cache_clear()
+    return path
+
+
+def test_lane_needs_reverify_splits_stale_from_fresh(monkeypatch):
+    _with_ledger(monkeypatch, {"image.ciyuan": {"health": "down", "last_verified": _iso(12)}})
+    assert lh.lane_needs_reverify("image", "ciyuan") is True
+    # 纯谓词语义不变：stale down 仍是 down（供发现面/上层分类）。
+    assert lh.lane_down("image", "ciyuan") is True
+
+    _with_ledger(monkeypatch, {"image.ciyuan": {"health": "down", "last_verified": _iso(0)}})
+    assert lh.lane_needs_reverify("image", "ciyuan") is False
+
+
+def test_record_verification_recovers_stale_lane(monkeypatch, tmp_path):
+    path = _isolated_ledger(monkeypatch, tmp_path, {
+        "image.ciyuan": {"health": "down", "reason_class": "upstream_blocked",
+                         "last_verified": _iso(59)}})
+    view = lh.record_verification("image", "ciyuan", ok=True)
+    assert view["health"] == "active" and view["stale"] is False
+    on_disk = __import__("json").loads(path.read_text(encoding="utf-8"))
+    assert on_disk["lanes"]["image.ciyuan"]["health"] == "active"
+    assert on_disk["lanes"]["image.ciyuan"]["last_verified"] == date.today().isoformat()
+
+
+def test_gate_allows_stale_down_to_reverify_and_refuses_fresh_down(monkeypatch, tmp_path):
+    from mcp_server.generators import runtime as rt
+    from mcp_server import credentials as creds
+    from mcp_server.credentials import CredentialUnavailable
+
+    monkeypatch.setenv("VAAS_HOSTED", "1")
+    monkeypatch.setattr(rt, "current_owner", lambda: "service")
+    monkeypatch.setattr(creds, "provider_peek", lambda kind: "ciyuan")
+    monkeypatch.setattr(rt, "resolve", lambda kind, provider_hint="volcengine": {
+        "source": "pool", "api_key": "k", "base_url": None, "model": None,
+        "voice": None, "provider": "ciyuan", "path": "vaas/pool/x/image"})
+    monkeypatch.setattr(rt, "subprocess_env", lambda resolved, kind: {})
+
+    _with_ledger(monkeypatch, {"image.ciyuan": {"health": "down", "last_verified": _iso(59)}})
+    ctx = rt.prepare("image", {"prompt": "x"})          # 旧实现此处硬拒
+    assert ctx["reverify_lane"] == ("image", "ciyuan")
+
+    _with_ledger(monkeypatch, {"image.ciyuan": {"health": "down", "last_verified": _iso(0)}})
+    with pytest.raises(CredentialUnavailable, match="lane_down"):
+        rt.prepare("image", {"prompt": "x"})
+
+
+def test_run_bridge_success_turns_stale_lane_active(monkeypatch, tmp_path):
+    from mcp_server.generators import runtime as rt
+    _isolated_ledger(monkeypatch, tmp_path, {
+        "image.ciyuan": {"health": "down", "reason_class": "upstream_blocked",
+                         "last_verified": _iso(59)}})
+    monkeypatch.setattr(rt.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "{}"})())
+    rt.run_bridge(["python", "bridgy.py", "image"],
+                  {"env": {}, "reverify_lane": ("image", "ciyuan")})
+    assert lh.lane_health("image", "ciyuan")["health"] == "active"
+
+
+def test_run_bridge_failure_records_fresh_down_and_stops_reprobing(monkeypatch, tmp_path):
+    import subprocess
+    from mcp_server.generators import runtime as rt
+    from mcp_server import credentials as creds
+    from mcp_server.credentials import CredentialUnavailable
+    _isolated_ledger(monkeypatch, tmp_path, {
+        "image.ciyuan": {"health": "down", "reason_class": "upstream_blocked",
+                         "last_verified": _iso(59)}})
+
+    def boom(*a, **k):
+        raise subprocess.CalledProcessError(1, "bridgy.py", stderr="502 upstream")
+    monkeypatch.setattr(rt.subprocess, "run", boom)
+    with pytest.raises(subprocess.CalledProcessError):
+        rt.run_bridge(["python", "bridgy.py", "image"],
+                      {"env": {}, "reverify_lane": ("image", "ciyuan")})
+
+    view = lh.lane_health("image", "ciyuan")
+    assert view["health"] == "down" and view["stale"] is False
+    assert "re-verification failed" in view["reason"]
+
+    # 第二次调用落进 fresh down：直接拒绝，不再探测（频率下限的体现）。
+    monkeypatch.setenv("VAAS_HOSTED", "1")
+    monkeypatch.setattr(rt, "current_owner", lambda: "service")
+    monkeypatch.setattr(creds, "provider_peek", lambda kind: "ciyuan")
+    with pytest.raises(CredentialUnavailable, match="lane_down"):
+        rt.prepare("image", {"prompt": "x"})

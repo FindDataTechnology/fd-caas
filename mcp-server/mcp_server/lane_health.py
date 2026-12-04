@@ -10,10 +10,17 @@ Contract (deliver-hosted-surface W3; spec ciyuan-lane-providers「车道缺陷�
 """
 
 import json
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
 _HEALTH_PATH = Path(__file__).parent / "lane_health.json"
+
+# Live verdicts learned from a real call in THIS process. A stale `down` lane is
+# re-verified by letting the next call through (the upstream attempt is the
+# probe); its outcome lands here so the gate stops refusing immediately even if
+# the packaged JSON is read-only.
+_OVERRIDES: dict[str, dict] = {}
 
 # 一条台账判定「多久算旧」。设成 7 天对齐 DEBT-LANE-9-01-REVERIFY 的约定（每次动
 # VAAS 相关批次顺手复验），也覆盖「一周没人碰这条线」这个最常见的静默形态。
@@ -22,7 +29,8 @@ DEFAULT_STALE_AFTER_DAYS = 7
 
 
 @lru_cache(maxsize=1)
-def load_lane_health(path=_HEALTH_PATH) -> dict:
+def load_lane_health(path=None) -> dict:
+    path = path or _HEALTH_PATH
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except OSError:
@@ -68,7 +76,9 @@ def lane_health(kind: str, provider: str) -> dict:
     from a ledger entry nobody has touched in a week.
     """
     lanes = (load_lane_health() or {}).get("lanes") or {}
-    entry = lanes.get(f"{kind}.{provider}")
+    key = f"{kind}.{provider}"
+    entry = dict(lanes.get(key) or {})
+    entry.update(_OVERRIDES.get(key) or {})
     if entry:
         view = {
             "health": entry.get("health", "degraded"),
@@ -90,6 +100,44 @@ def lane_health(kind: str, provider: str) -> dict:
 
 def lane_down(kind: str, provider: str) -> bool:
     return lane_health(kind, provider).get("health") == "down"
+
+
+def lane_needs_reverify(kind: str, provider: str) -> bool:
+    """A `down` verdict is only a hard refusal while it is still fresh.
+
+    Stale (or undateable) down must be re-verified by the live call — otherwise
+    the gate refuses before any upstream probe and `last_verified` never moves,
+    so a recovered lane stays unavailable forever (2026-12-04: 12-59 days).
+    """
+    view = lane_health(kind, provider)
+    return view.get("health") == "down" and view.get("stale") is not False
+
+
+def record_verification(kind: str, provider: str, *, ok: bool, reason=None) -> dict:
+    """Persist the verdict of a just-completed live call (the re-verification).
+
+    The in-process override always applies; writing the packaged JSON is
+    best-effort so a read-only image still recovers within the process.
+    """
+    key = f"{kind}.{provider}"
+    entry = {
+        "health": "active" if ok else "down",
+        "reason_class": "none" if ok else "upstream_blocked",
+        "reason": reason or ("re-verified: live call produced a product" if ok
+                             else "re-verification failed: live call produced no product"),
+        "last_verified": date.today().isoformat(),
+    }
+    _OVERRIDES[key] = entry
+    try:
+        doc = json.loads(_HEALTH_PATH.read_text(encoding="utf-8"))
+        doc.setdefault("lanes", {}).setdefault(key, {}).update(entry)
+        tmp = _HEALTH_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(_HEALTH_PATH)
+        load_lane_health.cache_clear()
+    except OSError:
+        pass
+    return lane_health(kind, provider)
 
 
 def annotate(entries: list[dict], kind: str, provider_key: str = "provider") -> list[dict]:

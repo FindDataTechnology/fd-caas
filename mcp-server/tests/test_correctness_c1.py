@@ -530,10 +530,14 @@ class TestLaneHealthSurface:
 
     def test_down_lane_refused_as_lane_down_before_subprocess(self, monkeypatch, isolated_downloads):
         # 标本改用 video.ciyuan（仍 down）：image.ciyuan 已实调销账翻 active，
-        # 「闸先于子进程」的拒绝路径需要一个 down 车道来证。
+        # 「闸先于子进程」的拒绝路径需要一个 **fresh** down 车道来证：stale down
+        # 现在会先放行做重验（fix-lane-health-stale-down-reverify），不再硬拒。
         from mcp_server.generators import video as vmod
         from mcp_server.generators import runtime as rt
+        from mcp_server import lane_health as lh
         monkeypatch.setattr(rt, "current_owner", lambda: "service")
+        monkeypatch.setattr(lh, "lane_health", lambda kind, prov: {
+            "health": "down", "stale": False, "reason_class": "upstream_blocked"})
         monkeypatch.setenv("VAAS_HOSTED", "1")  # gate is a hosted-surface discipline
         monkeypatch.setenv("OPENBAO_ADDR", "http://localhost:0")  # resolve() must not precede the gate; vault reachability is not under test here
         monkeypatch.setenv("OPENBAO_TOKEN", "test-token")
@@ -605,6 +609,7 @@ class TestLaneGateUsesVaultProvider:
         from mcp_server.generators import video as vmod
         from mcp_server.generators import runtime as rt
         from mcp_server import credentials as creds
+        from mcp_server import lane_health as lh
         monkeypatch.setattr(rt, "current_owner", lambda: "service")
         monkeypatch.setenv("VAAS_HOSTED", "1")
         monkeypatch.setenv("OPENBAO_ADDR", "http://localhost:0")  # 解析必失败
@@ -612,6 +617,9 @@ class TestLaneGateUsesVaultProvider:
         monkeypatch.delenv("VIDEO_PROVIDER", raising=False)       # env 未设 → 旧逻辑会猜 volcengine
         # vault 记录声明实际车道 = ciyuan（容错预读只取 provider，不解析凭据）
         monkeypatch.setattr(creds, "provider_peek", lambda kind: "ciyuan")
+        # fresh down：stale down 现在会先放行重验，不再在闸门硬拒。
+        monkeypatch.setattr(lh, "lane_health", lambda kind, prov: {
+            "health": "down", "stale": False, "reason_class": "upstream_blocked"})
         monkeypatch.setattr(vmod, "run_bridge", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run")))
 
         with pytest.raises(Exception) as ei:

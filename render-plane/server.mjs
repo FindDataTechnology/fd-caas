@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -173,20 +173,24 @@ function baseEnv() {
   return env;
 }
 
-function runSync(args, { timeout = 60_000 } = {}) {
-  const r = spawnSync(BIN, args, {
-    env: baseEnv(),
-    encoding: 'utf8',
-    timeout,
-    maxBuffer: 8 * 1024 * 1024,
+// 运行期复检用异步 spawn：doctor 最长 120s，同步跑会冻结事件循环（渲染全停）。
+function runEngineProbe(args, timeoutMs) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    const child = spawn(BIN, args, { env: baseEnv() });
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    child.stdout.on('data', (b) => { stdout += b; });
+    child.stderr.on('data', (b) => { stderr += b; });
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ status: null, stdout, stderr, error: String(e.message || e) });
+    });
+    child.on('close', (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr, error: null });
+    });
   });
-  return {
-    status: r.status,
-    signal: r.signal,
-    stdout: r.stdout || '',
-    stderr: r.stderr || '',
-    error: r.error ? String(r.error.message || r.error) : null,
-  };
 }
 
 function parseChromePath(doctorChecks) {
@@ -196,13 +200,13 @@ function parseChromePath(doctorChecks) {
   return m ? m[1] : null;
 }
 
-function detectEngine() {
+async function detectEngine() {
   const out = { version: null, chrome: process.env.HYPERFRAMES_BROWSER_PATH || null, doctor: null, bin: BIN };
-  const v = runSync(['--version'], { timeout: 30_000 });
+  const v = await runEngineProbe(['--version'], 30_000);
   const vm = /(\d+\.\d+\.\d+[\w.\-]*)/.exec(`${v.stdout}\n${v.stderr}`);
   if (vm) out.version = vm[1];
 
-  const d = runSync(['doctor', '--json'], { timeout: 120_000 });
+  const d = await runEngineProbe(['doctor', '--json'], 120_000);
   try {
     const start = d.stdout.indexOf('{');
     const parsed = JSON.parse(d.stdout.slice(start));
@@ -729,18 +733,54 @@ async function sendFileAndCleanup(res, filePath, headers, cleanup) {
 
 // ── 端点实现 ────────────────────────────────────────────────────────────────
 let engine = { version: null, chrome: null, doctor: null, bin: BIN };
+let engineAt = 0;
+let engineRefreshing = null;
+
+const HEALTH_REFRESH_MS = intEnv('VAAS_RENDER_HEALTH_REFRESH_MS', 30_000);
+// healthz 的硬判据：doctor 的这些项全部 ok 才算可渲染（Env 字符串 truthy 不算）。
+const REQUIRED_DOCTOR = ['Version', 'Chrome', 'Disk'];
+
+// 浏览器路径必须实际存在且可执行；裸命令名交给 doctor 的 Chrome 项判定。
+function chromeUsable(chromePath, doctorChromeOk) {
+  if (!chromePath) return false;
+  if (!String(chromePath).includes('/')) return Boolean(doctorChromeOk);
+  try {
+    fs.accessSync(chromePath, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function refreshEngine() {
+  if (engineRefreshing) return engineRefreshing;
+  engineRefreshing = detectEngine()
+    .then((next) => { engine = next; engineAt = Date.now(); })
+    .catch((err) => console.error(`[render-plane] engine refresh failed: ${err?.message || err}`))
+    .finally(() => { engineRefreshing = null; });
+  return engineRefreshing;
+}
 
 function healthz() {
   const doctorChecks = engine.doctor?.checks || [];
-  const check = (re) => doctorChecks.find((c) => re.test(c.name)) || null;
   const summary = ['Version', 'Node.js', 'FFmpeg', 'FFprobe', 'Chrome', 'Memory', 'Disk']
     .map((name) => doctorChecks.find((c) => c.name === name))
     .filter(Boolean)
     .map((c) => ({ name: c.name, ok: c.ok, detail: c.detail }));
 
-  const ok = Boolean(engine.version) && Boolean(engine.chrome);
+  const doctorChromeOk = doctorChecks.find((c) => /^chrome/i.test(c.name))?.ok;
+  const failed = [];
+  if (!engine.version) failed.push('Version');
+  if (!chromeUsable(engine.chrome, doctorChromeOk)) failed.push('Chrome');
+  for (const name of REQUIRED_DOCTOR) {
+    if (!doctorChecks.find((c) => c.name === name && c.ok) && !failed.includes(name)) {
+      failed.push(name);
+    }
+  }
+  const ok = failed.length === 0;
   return {
     ok,
+    failed,
     engine: `${ENGINE_PKG}@${engine.version || 'unknown'}`,
     node: process.version,
     chrome: engine.chrome,
@@ -1090,7 +1130,9 @@ async function route(req, res) {
   const p = url.pathname;
 
   if (req.method === 'GET' && (p === '/healthz' || p === '/health')) {
-    json(res, 200, healthz());
+    if (Date.now() - engineAt > HEALTH_REFRESH_MS) refreshEngine();
+    const h = healthz();
+    json(res, h.ok ? 200 : 503, h);
     return;
   }
   if (req.method === 'GET' && p === '/v1/version') {
@@ -1134,7 +1176,8 @@ async function route(req, res) {
 async function main() {
   await fsp.mkdir(ASSET_DIR, { recursive: true });
   await fsp.mkdir(JOB_DIR, { recursive: true });
-  engine = detectEngine();
+  engine = await detectEngine();
+  engineAt = Date.now();
 
   const server = http.createServer((req, res) => {
     route(req, res).catch((err) => {

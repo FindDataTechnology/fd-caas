@@ -82,8 +82,9 @@ def edit(
     # one being down must not be read as the other being down.
     from ..lane_health import lane_health as _lane
     lane = _lane("image_edit", provider_actual)
-    if lane.get("health") == "down":
-        from .credentials import CredentialUnavailable
+    edit_reverify = lane.get("health") == "down" and lane.get("stale") is not False
+    if lane.get("health") == "down" and lane.get("stale") is False:
+        from ..credentials import CredentialUnavailable
         raise CredentialUnavailable(
             f"lane_down (image_edit/{provider_actual}): lane is down per the "
             f"lane_health ledger ({lane.get('reason_class')}); check "
@@ -91,6 +92,10 @@ def edit(
         )
 
     ctx = prepare("image", {"source": source, "instruction": instruction, "slug": slug})
+    if edit_reverify:
+        # Stale down: this live edit call re-verifies the edit lane (run_bridge
+        # records the outcome), instead of refusing before any upstream probe.
+        ctx["reverify_lane"] = ("image_edit", provider_actual)
 
     # `source` may be a VAAS asset id, not just a path/URL. Resolve it to a file
     # before the bridge sees it: the bridge only speaks paths and URLs, and an

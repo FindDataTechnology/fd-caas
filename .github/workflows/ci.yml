@@ -52,6 +52,12 @@ jobs:
       - name: node tests (TTS helpers + publish-common)
         run: node --test tests/*.test.mjs .agents/skills/_shared/publish/publish-common.test.mjs
 
+      # healthz 真值：假引擎证明 doctor/Chrome 实检与运行期回绿（不需要真浏览器）
+      - name: render healthz truthfulness
+        run: |
+          node render-plane/test/healthz.test.mjs
+          node render-page/test/health.test.mjs
+
       - name: registry consistency
         run: python .agents/skills/fd-vaas-login/scripts/check-registry-consistency.py
 

@@ -91,8 +91,13 @@ def prepare(kind: str, params: dict) -> dict:
     env_key = f"{kind.upper()}_PROVIDER"
     lane_prov = _credentials.provider_peek(kind) or (os.getenv(env_key) or "volcengine").lower()
     gate_on = is_hosted() or os.getenv("VAAS_LANE_HEALTH_GATE", "") == "1"
-    if gate_on and lane_health(kind, lane_prov).get("health") == "down":
-        h = lane_health(kind, lane_prov)
+    reverify_lane = None
+    h = lane_health(kind, lane_prov) if gate_on else {"health": None}
+    if gate_on and h.get("health") == "down" and h.get("stale") is False:
+        # Fresh down: just verified as broken — refuse without burning a probe.
+        # A stale down falls through instead: the live call IS the re-verification,
+        # and its outcome is recorded by run_bridge. Refusing a stale down here is
+        # exactly what kept a recovered lane unusable forever (2026-12-04).
         # 判据仍是 lane_down（车道真 down 时必须原样拒绝，不能因为 vault 可疑就放行）。
         # 但加一句限定：vault 读不到时 provider 是**猜的**，那条 down 判定可能属于另一个
         # 车道。2026-11-22 实测：OpenBAO 重启即 SEALED，provider_peek 返回 None →
@@ -110,9 +115,14 @@ def prepare(kind: str, params: dict) -> dict:
             f"({h.get('reason_class')}); check registry.list_generators for "
             f"health and do not retry in a loop.{hint}"
         )
+    if gate_on and h.get("health") == "down":
+        reverify_lane = (kind, lane_prov)
     resolved = resolve(kind)
     env = subprocess_env(resolved, kind)
-    return {"owner": owner, "resolved": resolved, "env": env}
+    ctx = {"owner": owner, "resolved": resolved, "env": env}
+    if reverify_lane:
+        ctx["reverify_lane"] = reverify_lane
+    return ctx
 
 
 def run_bridge(cmd: list[str], ctx: dict, timeout_s: Optional[int] = None) -> str:
@@ -122,14 +132,26 @@ def run_bridge(cmd: list[str], ctx: dict, timeout_s: Optional[int] = None) -> st
     a classified tenant-safe `timeout:` error, raw detail server-side only.
     """
     env = {**os.environ, **ctx["env"]} if ctx["env"] else None
+    lane = ctx.get("reverify_lane")
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, check=True,
                                 cwd=SCRIPTS_DIR, env=env,
                                 timeout=timeout_s or BRIDGE_TIMEOUT_S)
     except subprocess.TimeoutExpired as e:
+        if lane:
+            from ..lane_health import record_verification
+            record_verification(*lane, ok=False, reason="re-verification failed: upstream timed out")
         raise classify_upstream_error(
             " ".join(str(x) for x in cmd[2:4]) or "bridge", "timed out",
         ) from e
+    except subprocess.CalledProcessError:
+        if lane:
+            from ..lane_health import record_verification
+            record_verification(*lane, ok=False, reason="re-verification failed: upstream call failed")
+        raise
+    if lane:
+        from ..lane_health import record_verification
+        record_verification(*lane, ok=True)
     return result.stdout
 
 

@@ -121,12 +121,14 @@ export async function render(req) {
 }
 
 export function health() {
-  const checks = { worker: fs.existsSync(WORKER), segdirWritable: false, ffmpeg: false, ffprobe: false };
+  const chrome = process.env.CHROME || "/usr/bin/chromium";
+  const checks = { worker: fs.existsSync(WORKER), segdirWritable: false, ffmpeg: false, ffprobe: false, chromium: false };
   try { fs.accessSync("/tmp", fs.constants.W_OK); checks.segdirWritable = true; } catch {}
+  try { fs.accessSync(chrome, fs.constants.X_OK); checks.chromium = true; } catch {}
   for (const bin of ["ffmpeg", "ffprobe"]) {
     try { execFileSync(process.env[bin.toUpperCase()] || bin, ["-version"], { stdio: "ignore" }); checks[bin] = true; } catch {}
   }
-  return { ok: checks.worker && checks.segdirWritable && checks.ffmpeg && checks.ffprobe, checks, active, outputs: inFlightOut.size };
+  return { ok: checks.worker && checks.segdirWritable && checks.ffmpeg && checks.ffprobe && checks.chromium, checks, active, outputs: inFlightOut.size };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
