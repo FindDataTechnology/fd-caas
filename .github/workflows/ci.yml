@@ -52,6 +52,15 @@ jobs:
       - name: node tests (TTS helpers + publish-common)
         run: node --test tests/*.test.mjs .agents/skills/_shared/publish/publish-common.test.mjs
 
+      # 渲染面/渲染页的安全与有界性判据（无需浏览器：fakes + spawn 真服务）。
+      - name: render plane/page guards
+        run: |
+          node render-plane/test/auth.mjs
+          node render-plane/test/asset-quota.mjs
+          node render-page/test/paths.mjs
+          node render-page/test/concurrency.mjs
+          node render-page/test/selftest.mjs
+
       - name: registry consistency
         run: python .agents/skills/fd-vaas-login/scripts/check-registry-consistency.py
 
