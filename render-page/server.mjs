@@ -10,11 +10,16 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WORKER = path.join(HERE, "render-seg.mjs");
+const WORKER = process.env.RENDER_PAGE_WORKER || path.join(HERE, "render-seg.mjs");
 const PORT = Number(process.env.RENDER_PAGE_PORT || 8098);
+
+// An explicit out is owned by one request at a time; default outs are unique.
+const inFlightOut = new Map();
+let active = 0;
 
 function readDur(root, style) {
   try { return JSON.parse(fs.readFileSync(path.join(root, "styles", style, "demo", "events.json"), "utf8")).dur; } catch { return null; }
@@ -78,29 +83,41 @@ export async function render(req) {
   const fps = Number(req.fps || 12);
   const workers = Math.max(1, Math.min(8, Number(req.workers || 4)));
   const dur = Number(req.dur || readDur(root, style) || 111);
-  const out = req.out || `/tmp/render-page-${style}.mp4`;
+  // Default out is unique per request; same-style renders must not share a file.
+  const out = req.out || `/tmp/render-page-${style}-${randomUUID()}.mp4`;
   const segdir = `/tmp/rp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  fs.mkdirSync(segdir, { recursive: true });
-  const plan = planSegments(dur, workers);
-  await Promise.all(plan.map((p) => runWorker(root, style, fps, p.start, p.secs, segdir, p.idx)));
-  // concat only after proving every segment exists
-  const segs = listSegments(segdir);
-  const v = validateSegments(segs, plan);
-  if (!v.ok) {
-    clean(segdir, out);
-    return { ok: false, truncated: true, error: `missing segments: ${v.missing.join(",")}`, expected: v.expected, got: v.count, dur, fps, workers };
+  let wroteOut = false;
+  try {
+    fs.mkdirSync(segdir, { recursive: true });
+    const plan = planSegments(dur, workers);
+    await Promise.all(plan.map((p) => runWorker(root, style, fps, p.start, p.secs, segdir, p.idx)));
+    // concat only after proving every segment exists
+    const segs = listSegments(segdir);
+    const v = validateSegments(segs, plan);
+    if (!v.ok) {
+      clean(segdir, out);
+      return { ok: false, truncated: true, error: `missing segments: ${v.missing.join(",")}`, expected: v.expected, got: v.count, dur, fps, workers };
+    }
+    const list = `${segdir}/concat.txt`;
+    fs.writeFileSync(list, segs.map((s) => `file ${segdir}/${s}`).join("\n") + "\n");
+    wroteOut = true;
+    execFileSync(process.env.FFMPEG || "ffmpeg", ["-y","-v","error","-f","concat","-safe","0","-i",list,"-c","copy",out],{stdio:"inherit"});
+    const outDur = probeDur(out);
+    if (!durationOk(dur, outDur, fps, plan.length)) {
+      clean(segdir, out);
+      return { ok: false, truncated: true, error: `assembled ${outDur}s != requested ${dur}s`, outDur, dur, fps, workers, segments: v.count };
+    }
+    const bytes = fs.statSync(out).size;
+    clean(segdir);
+    return { ok: true, out, bytes, dur: outDur, requestedDur: dur, fps, workers, segments: v.count };
+  } catch (e) {
+    // A failed render must not leave a partial clip for the next reader; a
+    // pre-existing out this request never touched is left alone.
+    if (wroteOut) clean(segdir, out);
+    throw e;
+  } finally {
+    try { fs.rmSync(segdir, { recursive: true, force: true }); } catch {}
   }
-  const list = `${segdir}/concat.txt`;
-  fs.writeFileSync(list, segs.map((s) => `file ${segdir}/${s}`).join("\n") + "\n");
-  execFileSync(process.env.FFMPEG || "ffmpeg", ["-y","-v","error","-f","concat","-safe","0","-i",list,"-c","copy",out],{stdio:"inherit"});
-  const outDur = probeDur(out);
-  if (!durationOk(dur, outDur, fps, plan.length)) {
-    clean(segdir, out);
-    return { ok: false, truncated: true, error: `assembled ${outDur}s != requested ${dur}s`, outDur, dur, fps, workers, segments: v.count };
-  }
-  const bytes = fs.statSync(out).size;
-  clean(segdir);
-  return { ok: true, out, bytes, dur: outDur, requestedDur: dur, fps, workers, segments: v.count };
 }
 
 export function health() {
@@ -109,7 +126,7 @@ export function health() {
   for (const bin of ["ffmpeg", "ffprobe"]) {
     try { execFileSync(process.env[bin.toUpperCase()] || bin, ["-version"], { stdio: "ignore" }); checks[bin] = true; } catch {}
   }
-  return { ok: checks.worker && checks.segdirWritable && checks.ffmpeg && checks.ffprobe, checks };
+  return { ok: checks.worker && checks.segdirWritable && checks.ffmpeg && checks.ffprobe, checks, active, outputs: inFlightOut.size };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -121,10 +138,26 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (req.method === "POST" && req.url.startsWith("/v1/render-page")) {
       let body = ""; req.on("data", (c) => (body += c));
       req.on("end", async () => {
+        let claim;
         try {
-          const r = await render(JSON.parse(body || "{}"));
+          const parsed = JSON.parse(body || "{}");
+          if (parsed.out) {
+            // A second concurrent writer would silently clobber this file.
+            if (inFlightOut.has(parsed.out)) {
+              res.writeHead(409, { "content-type": "application/json" });
+              return res.end(JSON.stringify({ ok: false, error: "output_in_use", out: parsed.out }));
+            }
+            inFlightOut.set(parsed.out, true);
+            claim = parsed.out;
+          }
+          active++;
+          let r;
+          try { r = await render(parsed); } finally { active--; if (claim) inFlightOut.delete(claim); }
           res.writeHead(r.ok ? 200 : 500, { "content-type": "application/json" }); res.end(JSON.stringify(r));
-        } catch (e) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: false, error: String(e).slice(0, 400) })); }
+        } catch (e) {
+          if (claim) inFlightOut.delete(claim);
+          res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: false, error: String(e).slice(0, 400) }));
+        }
       });
       return;
     }
