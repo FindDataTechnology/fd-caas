@@ -10,16 +10,54 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORKER = process.env.RENDER_PAGE_WORKER || path.join(HERE, "render-seg.mjs");
 const PORT = Number(process.env.RENDER_PAGE_PORT || 8098);
+// 默认只听 loopback；对外一律走反代/内网地址。
+const BIND = process.env.RENDER_PAGE_BIND || "127.0.0.1";
+const TOKEN = process.env.RENDER_PAGE_TOKEN || "";
+// 调用方给的 root/out 只能落在这些目录内：root 限素材根，out 限输出目录。
+const ROOT_BASE = path.resolve(process.env.RENDER_PAGE_ROOT_BASE || process.env.LEMO_ROOT || "/tmp/lemo");
+const OUT_DIR = path.resolve(process.env.RENDER_PAGE_OUT_DIR || "/tmp");
+const STYLE_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 // An explicit out is owned by one request at a time; default outs are unique.
 const inFlightOut = new Map();
 let active = 0;
+
+function badRequest(message) {
+  return Object.assign(new Error(message), { status: 400 });
+}
+
+// Resolve caller-controlled paths inside their allowed roots; reject escapes
+// (absolute outside, `..`, non-whitelisted style) instead of using them raw.
+export function resolvePaths(req) {
+  const style = String(req.style || "whiteboard");
+  if (!STYLE_RE.test(style)) throw badRequest(`invalid style: ${style}`);
+  const root = path.resolve(ROOT_BASE, req.root || ROOT_BASE);
+  if (root !== ROOT_BASE && !root.startsWith(ROOT_BASE + path.sep)) {
+    throw badRequest(`root escapes allowed base: ${req.root}`);
+  }
+  const outRaw = req.out || `render-page-${style}-${randomUUID()}.mp4`;
+  const out = path.resolve(OUT_DIR, outRaw);
+  if (out !== OUT_DIR && !out.startsWith(OUT_DIR + path.sep)) {
+    throw badRequest(`out escapes allowed dir: ${req.out}`);
+  }
+  return { root, style, out };
+}
+
+export function authorized(headers) {
+  if (!TOKEN) return false;
+  const m = /^Bearer\s+(.+)$/i.exec(headers.authorization || "");
+  const got = m ? m[1] : headers["x-render-token"];
+  if (typeof got !== "string") return false;
+  const a = Buffer.from(got);
+  const b = Buffer.from(TOKEN);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 function readDur(root, style) {
   try { return JSON.parse(fs.readFileSync(path.join(root, "styles", style, "demo", "events.json"), "utf8")).dur; } catch { return null; }
@@ -78,13 +116,10 @@ export function clean(segdir, out) {
 }
 
 export async function render(req) {
-  const root = req.root || process.env.LEMO_ROOT || "/tmp/lemo";
-  const style = req.style || "whiteboard";
+  const { root, style, out } = resolvePaths(req);
   const fps = Number(req.fps || 12);
   const workers = Math.max(1, Math.min(8, Number(req.workers || 4)));
   const dur = Number(req.dur || readDur(root, style) || 111);
-  // Default out is unique per request; same-style renders must not share a file.
-  const out = req.out || `/tmp/render-page-${style}-${randomUUID()}.mp4`;
   const segdir = `/tmp/rp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   let wroteOut = false;
   try {
@@ -136,19 +171,28 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       res.writeHead(h.ok ? 200 : 503); return res.end(JSON.stringify(h));
     }
     if (req.method === "POST" && req.url.startsWith("/v1/render-page")) {
+      if (!TOKEN) {
+        res.writeHead(503, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ ok: false, error: "render auth not configured (set RENDER_PAGE_TOKEN)" }));
+      }
+      if (!authorized(req.headers)) {
+        res.writeHead(401, { "content-type": "application/json", "www-authenticate": "Bearer" });
+        return res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
+      }
       let body = ""; req.on("data", (c) => (body += c));
       req.on("end", async () => {
         let claim;
         try {
           const parsed = JSON.parse(body || "{}");
           if (parsed.out) {
+            const resolvedOut = resolvePaths(parsed).out;
             // A second concurrent writer would silently clobber this file.
-            if (inFlightOut.has(parsed.out)) {
+            if (inFlightOut.has(resolvedOut)) {
               res.writeHead(409, { "content-type": "application/json" });
-              return res.end(JSON.stringify({ ok: false, error: "output_in_use", out: parsed.out }));
+              return res.end(JSON.stringify({ ok: false, error: "output_in_use", out: resolvedOut }));
             }
-            inFlightOut.set(parsed.out, true);
-            claim = parsed.out;
+            inFlightOut.set(resolvedOut, true);
+            claim = resolvedOut;
           }
           active++;
           let r;
@@ -156,12 +200,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           res.writeHead(r.ok ? 200 : 500, { "content-type": "application/json" }); res.end(JSON.stringify(r));
         } catch (e) {
           if (claim) inFlightOut.delete(claim);
-          res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: false, error: String(e).slice(0, 400) }));
+          const status = Number.isInteger(e.status) && e.status >= 400 && e.status < 600 ? e.status : 500;
+          res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: false, error: String(e).slice(0, 400) }));
         }
       });
       return;
     }
     res.writeHead(404); res.end("nf");
   });
-  srv.listen(PORT, "0.0.0.0", () => console.log(`render-page capability on :${PORT}`));
+  srv.listen(PORT, BIND, () => console.log(`render-page capability on ${BIND}:${PORT}`));
 }

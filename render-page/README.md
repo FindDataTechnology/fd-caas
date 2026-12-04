@@ -16,12 +16,23 @@ GET /_health -> {"ok":true,"checks":{...},"active":0,"outputs":0}
 
 默认 `out` 每请求唯一（含 UUID），并发同风格渲染不会互相覆盖；显式传 `out` 时同一路径同一时刻只允许一个请求，后来的返回 `409 {"ok":false,"error":"output_in_use"}`。
 
+## 路径与鉴权
+
+- `POST /v1/render-page` 要求 `Authorization: Bearer $RENDER_PAGE_TOKEN`（或
+  `X-Render-Token`）；服务端未配置 token 时 fail closed（503）。
+- `root` 必须落在 `RENDER_PAGE_ROOT_BASE`（默认 `LEMO_ROOT` 或 `/tmp/lemo`）内；
+  `out` 必须落在 `RENDER_PAGE_OUT_DIR`（默认 `/tmp`）内，越界/绝对路径逃逸一律 400。
+- `style` 只允许 `[A-Za-z0-9_-]{1,64}`。
+- `RENDER_PAGE_BIND` 默认 `127.0.0.1`，对外走反代/内网地址。
+- 分段目录在 `finally` 里无条件清理，成功失败都无残留。
+
 ## 并行
 把时间轴按 `workers` 均分成多段，**每段一个新浏览器进程并发渲染**（避免长会话 chromium 进程泄漏），再 ffmpeg concat。workers 默认 4（上限 8）。
 
 **段文件命名按整数序号**（`seg-0000.mp4`、`seg-0001.mp4`…），不按浮点起始时间——收集端正则为 `/^seg-\d+\.mp4$/`，`seg-27.75.mp4` 这类名字会被漏掉（历史上 111s/4 段只拼接第一段却返回 ok:true 的根因）。拼接前校验每个计划段都存在、并用 ffprobe 核对成片时长≈请求时长；任一不满足返回 `ok:false, truncated:true` 并删除残片。
 自测：`node render-page/test/selftest.mjs`（无需浏览器，含旧命名残片被拒的负例）。
 并发自测：`node render-page/test/concurrency.mjs`（同风格并发默认 out 互不覆盖；显式同 out 第二个返回 409）。
+路径/鉴权自测：`node render-page/test/paths.mjs`（越界 root/out、非法 style、无 token 均被拒）。
 
 ## 依赖/前提
 - 页面 root 下 `styles/<style>/demo/` 存在且 `index.html` 暴露 `window.READY/DUR/render(t)`；字体等被 gitignore 的资源需先 `tools/fonts.sh` 备好。

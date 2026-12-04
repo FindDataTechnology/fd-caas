@@ -35,6 +35,8 @@ async function startServer() {
     env: {
       ...process.env,
       RENDER_PAGE_PORT: String(port),
+      RENDER_PAGE_TOKEN: "concurrency-token",
+      RENDER_PAGE_OUT_DIR: os.tmpdir(),
       RENDER_PAGE_WORKER: path.join(HERE, "fake-render-seg.mjs"),
       FFMPEG: path.join(HERE, "fake-ffmpeg.mjs"),
       FFPROBE: path.join(HERE, "fake-ffprobe.mjs"),
@@ -53,7 +55,7 @@ async function startServer() {
 }
 
 async function post(port, body) {
-  const r = await fetch(`http://127.0.0.1:${port}/v1/render-page`, { method: "POST", body: JSON.stringify(body) });
+  const r = await fetch(`http://127.0.0.1:${port}/v1/render-page`, { method: "POST", headers: { authorization: "Bearer concurrency-token" }, body: JSON.stringify(body) });
   return { status: r.status, body: await r.json() };
 }
 
