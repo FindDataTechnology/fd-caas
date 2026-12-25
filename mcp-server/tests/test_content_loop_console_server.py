@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_server.content_loop import console, console_server, inbox
+from mcp_server.content_loop import cadence, console, console_server, inbox
 from mcp_server.db import database
 
 MP4_BYTES = b"\x00\x00\x00\x20ftypisom" + b"x" * 64
@@ -228,6 +228,26 @@ def test_weekly_endpoint(server):
     assert evs and evs[0]["state"] == "no_baseline"
 
     status, _, body = _get(port, "/api/content/weekly?anchor=bad-day")
+    assert status == 400
+    assert json.loads(body) == {"error": "invalid_day"}
+
+
+def test_cadence_endpoint_matches_module(server):
+    port = server.server_address[1]
+    status, _, body = _get(port, "/api/content/cadence?day=2026-12-29")
+    assert status == 200
+    data = json.loads(body)
+    assert data == cadence.build_cadence_board(day="2026-12-29")
+    assert data["day"] == "2026-12-29"
+    assert len(data["slots"]) == 9 and len(data["members"]) == 7
+    assert data["gate_roles"] == ["video-reviewer"]
+    assert data["counts"]["slots_total"] == 9
+
+    status, _, body = _get(port, "/api/content/cadence")
+    assert status == 200
+    assert json.loads(body)["day"] == cadence.normalize_day()
+
+    status, _, body = _get(port, "/api/content/cadence?day=bad-day")
     assert status == 400
     assert json.loads(body) == {"error": "invalid_day"}
 

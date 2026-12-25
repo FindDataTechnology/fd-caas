@@ -5,6 +5,7 @@
   /api/content/board              台账列表（content_board）
   /api/content/item/<id_or_slug>  单条详情（content_item_view）
   /api/content/weekly?anchor=     周复盘（M11 weekly_review）
+  /api/content/cadence?day=       舰队日节奏 9 槽（M10 build_cadence_board）
   /api/content/inbox?limit=       闸口待办（M8 build_inbox）
   /media/<relpath>                downloads 根内静态托管（越界 403）
 
@@ -22,7 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..db import database
-from . import console, inbox
+from . import cadence, console, inbox
 from . import metrics as metrics_core
 
 DEFAULT_HOST = "127.0.0.1"
@@ -138,6 +139,16 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
                 raise
             return self._send_json(200, data)
 
+        if path == "/api/content/cadence":
+            day = _first(qs, "day") or None
+            try:
+                data = cadence.build_cadence_board(day=day)
+            except ValueError as exc:
+                if str(exc) == "invalid_day":
+                    return self._error(400, "invalid_day")
+                raise
+            return self._send_json(200, data)
+
         if path == "/api/content/inbox":
             limit = _int_param(qs, "limit")
             try:
@@ -206,7 +217,7 @@ def create_console_server(db_path=None, downloads_root=None, host=DEFAULT_HOST,
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m mcp_server.content_loop.console_server",
-        description="视频内容控制台（只读本地窗口：台账列表 / 详情 / 成片播放 / 闸口待办 / 周复盘）",
+        description="视频内容控制台（只读本地窗口：台账列表 / 详情 / 成片播放 / 闸口待办 / 周复盘 / 日节奏）",
     )
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)

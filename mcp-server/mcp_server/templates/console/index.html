@@ -82,6 +82,13 @@
   <div id="weekly-platforms"></div>
 </section>
 
+<section id="cadence">
+  <h2>舰队日节奏</h2>
+  <div id="cadence-day" class="muted"></div>
+  <div id="cadence-slots" class="slots"></div>
+  <div id="cadence-roles"></div>
+</section>
+
 <section>
   <div class="filters">
     <select id="status-filter" aria-label="状态筛选"></select>
@@ -282,6 +289,26 @@
     });
   }
 
+  // ── 舰队日节奏（M10 九槽日 board） ──
+  function renderCadence(board) {
+    var counts = board.counts || {};
+    $("cadence-day").textContent = (board.day || "") + "（Asia/Shanghai）· 有数据 " +
+      (counts.ok || 0) + "/" + (counts.slots_total || 0) + " 槽";
+    var slotsBox = $("cadence-slots");
+    slotsBox.textContent = "";
+    (board.slots || []).forEach(function (slot) {
+      var card = el("div", "slot " + (slot.status || "no_data"));
+      card.appendChild(el("div", "label", slot.label + "（" + (slot.unit || "") + "）"));
+      card.appendChild(el("div", "value", slot.display || "无数据"));
+      slotsBox.appendChild(card);
+    });
+    var rolesBox = $("cadence-roles");
+    rolesBox.textContent = "";
+    (board.members || []).forEach(function (m) {
+      rolesBox.appendChild(el("span", "chip", (m.title || m.ref) + " · " + m.cron));
+    });
+  }
+
   // ── 详情 ──
   function openItem(id) {
     state.currentId = id;
@@ -453,9 +480,13 @@
     return fetchJSON("/api/content/weekly").then(renderWeekly);
   }
 
+  function loadCadence() {
+    return fetchJSON("/api/content/cadence").then(renderCadence);
+  }
+
   function loadAll() {
     showError("");
-    Promise.all([loadBoard(), loadInbox(), loadWeekly()]).catch(function (err) {
+    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadCadence()]).catch(function (err) {
       showError("加载失败：" + err.message);
     });
   }
