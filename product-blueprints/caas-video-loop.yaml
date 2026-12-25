@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 10
+version: 11
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -478,6 +478,82 @@ user_stories:
       changes: [add-video-metrics-system]
       repos: [fd-caas]
 
+  - id: us-cvl-content-console
+    title: 视频内容窗口：只读内容控制台（台账列表 + 成片播放 + 闸口待办 + 周复盘）
+    as_a: r-operator
+    i_want: >-
+      打开一个本地「视频内容控制台」网页（单页 HTML + 只读 JSON 读面），一屏看到每条 content_item 的
+      标题、状态、平台、成片（可直接播放）、审片结论、分发链接、评论与回复、指标与互动率、复盘结论，
+      顶部给出闸口待办四组计数与本周复盘数
+    so_that: >-
+      每天打开这一页就知道有哪些内容、各自走到哪一步、哪条正等我拍板，不用翻 sqlite 或逐个调 MCP 工具
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-console-1
+        given: >-
+          3 条 content_items（idea / produced / published 各一条；published 那条的 slug 在 assets 有 1 行
+          video 成片、在 distribution 有 1 行 xiaohongshu），以及空库（init_schema 已跑过）
+        when: >-
+          调 content_board()；再调 content_board(status="produced")、content_board(q=<标题片段>)、
+          content_board(limit=2)；空库与缺表库各再调一次
+        then: >-
+          返回 {items, total, counts_by_status, available}；items 按 updated_at 降序，每条含 id / slug /
+          title / status / status_label / campaign / platforms / pending / updated_at；counts_by_status
+          覆盖 CONTENT_STATUSES 全部状态且与全台账一致；status 过滤只剩 produced 那条且 total==1；
+          q 按 title / slug 不区分大小写子串匹配且 total 为过滤后总数；limit=2 时 len(items)==2 而
+          total==3；produced 行 pending=="review"、reviewed 行 pending=="confirm"、其余 null；
+          空库/缺表 → items==[]、total==0、counts_by_status 全 0、available==false，不抛错
+      - id: acc-cvl-console-2
+        given: >-
+          一条走到 published 的 content_item（review.passed=true、1 条 distribution、2 条评论线程、
+          1 条 metrics ok 快照 views=1000/likes=100/comments=20/collects=30/shares=10、1 条 kind=lesson
+          的 content_note、assets 有一行 type=video 成片 file_path=downloads/video/<slug>/<slug>.mp4），
+          以及一条停在 idea 的空链 content_item 和一个不存在的 id
+        when: 以 id 与 slug 各调一次 content_item_view；再调 idea 那条；最后调不存在的 id
+        then: >-
+          前两次返回同一条；含 item（含 review）/ distributions / clips（至少 1 条 playable==true 且
+          media_url=="/media/video/<slug>/<slug>.mp4"）/ comments（threads==2）/ metrics.xiaohongshu 最新
+          ok 快照 engagement_rate==0.16 / lessons（含 observation / confidence）/ timeline.events 与
+          counts（复用 M9 build_timeline 口径）；idea 空链 → clips / distributions / metrics 为空、comments
+          threads==0、lessons==[]、timeline 只有 1 条 created、不抛错；未知 id → ValueError("not_found")
+      - id: acc-cvl-console-3
+        given: >-
+          create_console_server(db_path=<tmp 库>, downloads_root=<tmp>/downloads, host="127.0.0.1",
+          port=0) 起的只读 HTTP 服务（端口由 OS 分配，返回的 server_address 端口非 0）
+        when: >-
+          依次 GET /、/api/content/board、/api/content/item/<id>、/api/content/weekly?anchor=2026-12-30、
+          /api/content/inbox、/api/content/item/nope、/nope，然后关闭服务
+        then: >-
+          / 返回 200 且 Content-Type 为 text/html，body 含「视频内容控制台」与 "<video"，且不含任何
+          http:// 或 https:// 外链；board / item / weekly / inbox 均 200 JSON，且分别与 content_board() /
+          content_item_view() / weekly_review("2026-12-30") / build_inbox() 的 items / 关键字段一致；
+          未知 id 与未知路径均 404 且 body 为 {"error":"not_found"}；全部请求前后各表行数不变（只读）
+      - id: acc-cvl-console-4
+        given: 成片文件 <downloads_root>/video/<slug>/<slug>.mp4（已知字节）与越界文件 <downloads_root>/../secret.txt
+        when: >-
+          用不归一化路径的原始请求 GET clips[0].media_url；再 GET /media/video/../secret.txt、
+          /media/video/%2e%2e/secret.txt 与 /media/video/nope/nope.mp4
+        then: >-
+          合法成片 200，Content-Type 为 video/mp4，Content-Length 等于文件字节数，body 与文件字节逐字节
+          相等；两种越界均 403 且响应不含 secret.txt 内容；不存在的文件 404
+      - id: acc-cvl-console-5
+        given: >-
+          同一批数据：produced 1 条、reviewed 1 条、pending_review 回复线程 1 条、escalated 线索 1 条、
+          xiaohongshu 快照 1 条（views=1000/likes=100/comments=20/collects=30/shares=10）
+        when: >-
+          GET /api/content/inbox 与 GET /api/content/weekly?anchor=2026-12-30；再 GET
+          /api/content/weekly?anchor=bad-day
+        then: >-
+          inbox 的 counts 为 review==1 / confirm==1 / reply==1 / escalated==1，且与 build_inbox() 同口径；
+          weekly 的 week_start=="2026-12-28"、week_end=="2027-01-03"、
+          effect.platforms.xiaohongshu.engagement_rate_median==0.16、对应 evaluations 里 engagement_rate
+          state=="no_baseline"、output.slots 九条（有数槽 status=="ok"、无数槽 status=="no_data"）；
+          bad-day → 400 且 body 为 {"error":"invalid_day"}；请求前后各表行数不变
+    links:
+      changes: [add-video-content-console]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -544,3 +620,11 @@ history:
       28 天基线带与阈值判定 evaluate_metric（healthy / alert / above_baseline / below_baseline /
       no_baseline / no_policy / no_value）+ 自然周复盘 metrics_weekly_review（九槽周合计、每平台互动率
       中位数与基线、质量三率与闭环两指标）；只读无新表；本地 stdio 工具 53 → 55）。
+  - version: 11
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-content-console（视频内容窗口）并挂 change add-video-content-console（M12：
+      台账驱动的只读内容控制台——content_board 列表读面 + content_item_view 详情（成片 media_url / 审片 /
+      分发 / 评论 / 指标互动率 / lessons / 时间线）+ 单页 HTML 窗口 + 只读 HTTP 服务
+      content_loop/console_server.py（/api/content/board|item|weekly|inbox + /media 静态托管，越界 403）+
+      复用 M8 build_inbox / M9 build_timeline / M11 weekly_review 口径；不新增 MCP 工具、不改 schema）。
