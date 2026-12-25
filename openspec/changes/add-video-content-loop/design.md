@@ -134,13 +134,69 @@ mcp-server/mcp_server/tools/content_loop.py   # 8 个 MCP 工具（薄封装，�
 - `mcp-server/tests/test_hosted_surface.py`：`STDIO_TOOLS` 加 8 个 → 计数 30→38；`HOSTED_TOOLS` 不变（23）。
 - `mcp-server/scripts/selfcheck_surface.py` 不改（hosted 面没变；internal 组不在 hosted 运行时出现即通过）。
 
-### 4. 验收环境
+### 4. 故事探针（卡 1.6：`mcp-server/scripts/story_probe_content_loop.py`）
+
+蓝图 3 条 ready 故事的 9 个场景（`acc-cvl-ledger-1/2/3`、`acc-cvl-engagement-1/2/3`、
+`acc-cvl-metrics-1/2/3`）由 `acceptance.yaml` 逐条声明；dispatcher 把故事场景证据只挂在
+**终端 implement 卡**（没有别的 implement 卡依赖它的那张）上 —— 本 change 是 1.6。所以
+1.6 只写这一个探针脚本，它就是 9 条场景判据的唯一执行器。
+
+- **CLI**：`mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py <scenario-id | all>`。
+  单场景通过打印 `PROBE OK <scenario-id>` 退出 0；失败打印失败断言与真实值退出 1；`all` 跑全部 9 条，
+  任一失败退出 1。未知参数退出 2。
+- **隔离**：每个场景一个 `tempfile.TemporaryDirectory()` 下的新 sqlite 文件：在 import `mcp_server`
+  **之前**设 `os.environ["VAAS_DB_PATH"] = <tmp>/vaas.db`，再调 `init_schema()`。全部经
+  `mcp_server.tools.content_loop` 的工具函数（`content_item_create/get/update`、
+  `engagement_collect`、`metrics_collect`、`metrics_query`）走真实路径。不联网，只用 stdlib + 仓内模块。
+- **9 条场景断言**（照蓝图 `acceptance` 原文）：
+  - `acc-cvl-ledger-1`：`content_item_create(title="probe")` → 按 `CONTENT_STATUSES` 全链
+    `idea→scripted→produced→reviewed→confirmed→publishing→published→engaging→analyzed→learned`
+    逐级 `content_item_update`，每步 `content_item_get(id)` 的 `status` 等于传入值；对新建的另一条
+    调 `content_item_update(status="published")`（idea→published）必须抛错/返回错误，错误文本含
+    `idea` 与允许目标 `scripted`。
+  - `acc-cvl-ledger-2`：`content_item_create(title="probe-dist", slug="probe-loop-a")`；在 `assets`
+    插一条同 slug 行、`distribution` 插该 asset 的 xiaohongshu / douyin 两行（列名以 `database.py`
+    既有 schema 为准）→ `content_item_get(<id>)` 与 `content_item_get("probe-loop-a")` 的
+    `distributions` 都有 2 条，每条含 `platform` / `url` / `status`。
+  - `acc-cvl-ledger-3`：手工用旧 schema（只建 `assets` / `distribution`，就是当前 `database.py`
+    去掉 5 张新表后的 DDL —— 可直接把旧 DDL 写进探针）建库并各插 1 行 → 对同一文件调
+    `init_schema()` 两次 → `sqlite_master` 里有 5 张新表（`content_items`、`comment_threads`、
+    `comment_messages`、`metrics_snapshots`、`content_notes`），`assets` / `distribution` 行数仍为 1。
+  - `acc-cvl-engagement-1`：建一条 content_item → 读 `mcp-server/tests/fixtures/comments_xiaohongshu.json`
+    作 raw 调 `engagement_collect(item_id, "xiaohongshu", raw=<fixture dict>)` →
+    `ok is True`；`comment_threads` 行数 = 一级评论数 + `sub_comments` 总数（≥4）；存在二级行
+    `parent_id` 等于其一级的 `platform_comment_id`；每行 `first_seen_at` / `last_seen_at` 非空；
+    同一 payload 再调一次 → `inserted == 0` 且总行数不变。
+  - `acc-cvl-engagement-2`：`engagement_collect(item_id, "xiaohongshu", raw={})` → `ok is False`，
+    `error` 非空且含缺失字段名（如 `comments` / `data` 之一，只断言 `error` 文案里出现某个被要求的字段名
+    字符串，不锁死具体词）；`SELECT COUNT(*) FROM comment_threads` 仍为 0。
+  - `acc-cvl-engagement-3`：`engagement_collect(item_id, "kuaishou", raw={...随便})` → `ok is False`，
+    `error == "unknown_platform"`，`available` 含 `xiaohongshu` 且含 `douyin`；`comment_threads` 0 行。
+  - `acc-cvl-metrics-1`：建一条 content_item 并推进到 `published`（或直接建后沿链推）→ 读
+    `mcp-server/tests/fixtures/metrics_xiaohongshu.json` 调
+    `metrics_collect(item_id, "xiaohongshu", raw=<fixture dict>)` → 该 item 在 `metrics_snapshots`
+    有 1 行；`payload.status == "ok"`，`payload.metrics` 有 `views` / `likes` / `comments` /
+    `collects` / `shares` 五个键（int）；`metrics_query(content_item_id=item_id)` 的 `snapshots` 含该行。
+  - `acc-cvl-metrics-2`：`metrics_collect(item_id, "douyin", raw={"status": "error", "error": "login expired"})`
+    → 新增行的 `payload.status == "error"` 且 `payload.metrics is None`（无任何 0 值指标）；
+    `metrics_query(content_item_id=item_id, platform="douyin")` 返回行 `status == "error"` 且
+    `error` 含 `login expired`。
+  - `acc-cvl-metrics-3`：同一 item、`platform="xiaohongshu"`、同一 UTC 日期两次 `metrics_collect`
+    （`fetched_at="2026-12-25T01:00:00+00:00"` 与 `"2026-12-25T09:00:00+00:00"`，raw 为 canonical
+    metrics dict：views 100 → 200，其余四键任意 int）→ 该 (item, platform, 日) 在 `metrics_snapshots`
+    只 1 行；`metrics_query(content_item_id=item_id, platform="xiaohongshu")` 只 1 条且 `metrics.views == 200`。
+- 探针不依赖 fixture 的内部形状，只断言 `engagement_collect` / `metrics_collect` 的返回与落库结果；
+  fixture 由 1.3 产出（小红书/抖音原生形状），探针把 fixture 原样当 `raw` 传入。
+
+### 5. 验收环境
 
 - 判据在 worktree 根目录（runCwd）执行：`mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/<file>`
   （worktree 内已用 uv 建好 `mcp-server/.venv`，`.venv/` 已在 `.gitignore`）。
 - 从仓库根跑（不是 `cd mcp-server`）：根下 `python -m pytest mcp-server/tests` 是 CI 同款口径
   （`cd mcp-server` 会让 `scripts` 命名空间包解析不到 `_ciyuan_image`，基线会红）。
 - 全量基线（2026-12-25 实测）：`713 passed, 25 skipped`，约 33s。
+- selfcheck 也走仓库根路径：`mcp-server/.venv/bin/python mcp-server/scripts/selfcheck_surface.py`
+  （脚本内 `REPO = Path(__file__).resolve().parents[1]`，不依赖 cwd）。
 
 ## 取舍
 
@@ -162,6 +218,8 @@ mcp-server/mcp_server/tools/content_loop.py   # 8 个 MCP 工具（薄封装，�
 2. 各实现卡的 pytest 判据（新测试文件）逐条通过。
 3. `mcp-server/.venv/bin/python -m pytest -q mcp-server/tests` 全量通过（含更新的
    `tests/test_hosted_surface.py`：stdio 38 / hosted 23）。
-4. `cd mcp-server && .venv/bin/python scripts/selfcheck_surface.py` → `SELFCHECK OK（hosted）`。
+4. `mcp-server/.venv/bin/python mcp-server/scripts/selfcheck_surface.py` → `SELFCHECK OK（hosted）`。
 5. 负例自证：非法跃迁 `idea→published` 必须抛错；坏 payload 必须 `ok=false` 且 0 行落库；
    同日重复 metrics_collect 必须只有 1 行，error payload 必须 metrics=null 且没有 0。
+6. 故事场景探针（卡 1.6）：`mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py all`
+   → 9 个 `PROBE OK <id>` 且退出 0；`acceptance.yaml` 的 9 条命令逐条同一入口。

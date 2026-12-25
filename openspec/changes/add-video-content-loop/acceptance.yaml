@@ -1,0 +1,44 @@
+# add-video-content-loop 的故事场景证据声明（openspec: story-evidence-binding）。
+#
+# 覆盖 caas-video-loop 三条 ready 故事（us-cvl-content-item-ledger / us-cvl-engagement-collect /
+# us-cvl-metrics-snapshot）的全部 9 个场景。每条 command 都由
+# mcp-server/scripts/story_probe_content_loop.py（卡 1.6）按场景 id 执行：
+# 独立临时 VAAS_DB_PATH → init_schema → 经 mcp_server.tools.content_loop 的工具函数走真实路径断言 → exit 0/1。
+# dispatcher 会把这些场景挂到终端 implement 卡（1.6）的 gate 上，并合成 `<story>.<scenario>` 证据。
+scenarios:
+  - story: us-cvl-content-item-ledger
+    scenario: acc-cvl-ledger-1
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py acc-cvl-ledger-1
+  - story: us-cvl-content-item-ledger
+    scenario: acc-cvl-ledger-2
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py acc-cvl-ledger-2
+  - story: us-cvl-content-item-ledger
+    scenario: acc-cvl-ledger-3
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py acc-cvl-ledger-3
+  - story: us-cvl-engagement-collect
+    scenario: acc-cvl-engagement-1
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py acc-cvl-engagement-1
+  - story: us-cvl-engagement-collect
+    scenario: acc-cvl-engagement-2
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py acc-cvl-engagement-2
+  - story: us-cvl-engagement-collect
+    scenario: acc-cvl-engagement-3
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py acc-cvl-engagement-3
+  - story: us-cvl-metrics-snapshot
+    scenario: acc-cvl-metrics-1
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py acc-cvl-metrics-1
+  - story: us-cvl-metrics-snapshot
+    scenario: acc-cvl-metrics-2
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py acc-cvl-metrics-2
+  - story: us-cvl-metrics-snapshot
+    scenario: acc-cvl-metrics-3
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_content_loop.py acc-cvl-metrics-3
