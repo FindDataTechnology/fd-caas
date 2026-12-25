@@ -10,7 +10,7 @@ from typing import Optional
 
 from ..db import database
 
-from ..content_loop import collect, fetchers, reply, review, store
+from ..content_loop import collect, fetchers, inbox, reply, review, store
 from ..content_loop.fetchers import FetchError
 from ..content_loop.reply import ReplyError
 
@@ -459,3 +459,22 @@ def review_submit(content_item_id: str, passed: bool, issues=None, checks=None,
     """提交审片结论（四查白名单）；passed=true 推进 reviewed，passed=false 必须带 issues 且状态不变。"""
     return review.review_submit(content_item_id, passed, issues=issues, checks=checks,
                                 reviewer=reviewer, note=note)
+
+
+# ─── M8 add-video-operator-inbox：闸口待办读面（1 工具） ─────────────────────
+
+
+def inbox_list(limit: int = 20) -> dict:
+    """「今天等我拍板什么」只读读面：review/confirm/reply/escalated 四组 + 全量 counts（不写任何表）。"""
+    try:
+        data = inbox.build_inbox(limit)
+    except ValueError as exc:
+        if str(exc) == "invalid_limit":
+            return {"ok": False, "error": "invalid_limit", "allowed": "1..100"}
+        raise
+    return {
+        "ok": True,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "limit": limit,
+        **data,
+    }

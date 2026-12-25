@@ -7,9 +7,9 @@ CANONICAL_TOOLS filtered by is_hosted() when the module loads), so flipping
 VAAS_HOSTED inside this pytest process cannot re-register the surface — a
 subprocess per state is the reliable isolation.
 
-  stdio  (default)            → 45 tools: 23 hosted + 6 publish + 1 maintenance
-                                + 15 content-loop (local ledger/collection, stdio-only)
-  hosted (VAAS_HOSTED=1)      → 23 tools; publish_* gone, content-loop 15 gone,
+  stdio  (default)            → 46 tools: 23 hosted + 6 publish + 1 maintenance
+                                + 16 content-loop (local ledger/collection, stdio-only)
+  hosted (VAAS_HOSTED=1)      → 23 tools; publish_* gone, content-loop 16 gone,
                                 orchestrate_*/legacy aliases gone,
                                 reference_clips_check (maintenance, global ref
                                 assets) gone, and a publish_video tool call is
@@ -48,7 +48,7 @@ PUBLISH_TOOLS = [
 # add-video-content-loop (M1): local content ledger + engagement/metrics collection
 CONTENT_LOOP_TOOLS = [
     "content_item_create", "content_item_get", "content_item_list", "content_item_update",
-    "engagement_collect", "engagement_list", "metrics_collect", "metrics_query", "engagement_fetch", "metrics_fetch", "engagement_classify", "engagement_draft", "engagement_reply", "engagement_record", "review_submit",]
+    "engagement_collect", "engagement_list", "metrics_collect", "metrics_query", "engagement_fetch", "metrics_fetch", "engagement_classify", "engagement_draft", "engagement_reply", "engagement_record", "review_submit", "inbox_list",]
 STDIO_TOOLS = (HOSTED_TOOLS + PUBLISH_TOOLS + ["reference_clips_check"]
                + CONTENT_LOOP_TOOLS)
 
@@ -106,12 +106,12 @@ def _probe(hosted: bool, call_publish: bool) -> dict:
 
 
 class TestStdioSurface:
-    """Default mode: full 45-tool surface, publish plane + content-loop included."""
+    """Default mode: full 46-tool surface, publish plane + content-loop included."""
 
-    def test_stdio_surface_is_45_exact(self):
+    def test_stdio_surface_is_46_exact(self):
         names = _probe(hosted=False, call_publish=False)["names"]
         assert sorted(names) == sorted(STDIO_TOOLS), names
-        assert len(names) == 45
+        assert len(names) == 46
         for tool in CONTENT_LOOP_TOOLS:
             assert tool in names, f"missing content-loop tool {tool}"
         for gone in RETIRED_TOOLS:

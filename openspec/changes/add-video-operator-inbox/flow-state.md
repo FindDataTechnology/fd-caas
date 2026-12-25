@@ -36,3 +36,14 @@ decision_program: >-
 - 状态：已立 change、未派发（本机泵 disabled + 用户 2026-12-25 晚「不用实测，继续迭代」）。
 - 非目标（留后续）：新待办表 / 新状态、自动审批与自动判定、inbox 的网页/看板视图（facet 后续）、
   fleet cadence、真实分发/抓取。
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`；M8 落在这里，不另开 worktree）。
+- 状态：**实现已落盘、待审/待合入**（用户「全部做」→ 本 worktree 直接实现 1.1–1.3；未启用 Tide 泵）。
+- 落盘：`content_loop/inbox.py` 复用 M12 既有实现（只读四组聚合 + 全量 counts + lead 标记）；
+  `tools/content_loop.py` 新增 `inbox_list(limit=20)`（`invalid_limit` → `{ok:false, error, allowed:"1..100"}`，
+  成功 `{ok:true, generated_at, limit, **build_inbox}`）；`main.py` + `tool-surface.json` 登记 `inbox_list`
+  （stdio 46 / hosted 23）；`tests/test_content_loop_inbox.py`、`tests/test_content_loop_inbox_tool.py`、
+  `scripts/story_probe_operator_inbox.py`。
+- 判据实跑：见 tasks.md 实现备注（新测试 12 passed；2 个 PROBE OK；selfcheck OK；openspec strict valid）。
