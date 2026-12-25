@@ -70,6 +70,7 @@ from .tools.content_loop import (
     lessons_derive,
     lessons_list,
 )
+from .tools.edit import edit_plan, edit_render
 
 mcp = FastMCP("VAAS")
 
@@ -95,6 +96,8 @@ HOSTED_EXCLUDED = {
     metrics_weekly_review,
     lessons_derive,
     lessons_list,
+    edit_plan,
+    edit_render,
 }
 
 CANONICAL_TOOLS = [
@@ -123,6 +126,8 @@ CANONICAL_TOOLS = [
     metrics_weekly_review,
     lessons_derive,
     lessons_list,
+    edit_plan,
+    edit_render,
 ]
 for fn in CANONICAL_TOOLS:
     if is_hosted() and fn in HOSTED_EXCLUDED:

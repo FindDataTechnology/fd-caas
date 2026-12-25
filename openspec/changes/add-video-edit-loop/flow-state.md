@@ -37,3 +37,16 @@ decision_program: >-
 - 状态：已立 change、未派发（本机泵 disabled + 用户 2026-12-25 晚「不用实测，继续迭代」）。
 - 非目标（留后续）：edit_transcribe（ASR，P2）、grade LUT / BGM 混音实现、字幕烧录（v0 为 sidecar srt）、
   按拍剪 / 镜头卡库 / 剪映草稿导出（P2）、M6 回复闸。
+
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`；M5 落在这里，不另开 worktree）。
+- 状态：**实现已落盘、待审/待合入**（用户「全部做」→ 本 worktree 直接实现 1.1–1.3；未启用 Tide 泵）。
+- 落盘：`content_loop/edit.py`（EDL JSON 契约 v1 + 纯函数剪辑计划 + validate_edl + 真 ffmpeg `render_edl`）；
+  `tools/edit.py` 新增 `edit_plan()` / `edit_render()`；`main.py` + `tool-surface.json` 登记（stdio 53 /
+  content-loop 23 / hosted 23）；`tests/test_content_loop_edit.py`、`test_content_loop_edit_render.py`、
+  `test_content_loop_edit_tools.py`、`scripts/story_probe_edit_loop.py`。
+- 判据实跑：见 tasks.md 实现备注（新测试 30 + 3 + 7 passed；2 个 PROBE OK；selfcheck OK；openspec strict valid）。
+- 环境备注：本轮跑探针时 Mac 磁盘一度写满（/System/Volumes/Data 仅剩 123Mi），清理了 3 个隔夜遗留的
+  `$TMPDIR/facet-pack-*` 临时目录（约 4.2G）后恢复（可用 16Gi）；未动其他会话正在使用的临时目录。
