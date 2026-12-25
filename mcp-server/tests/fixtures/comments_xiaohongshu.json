@@ -1,0 +1,60 @@
+{
+  "code": 0,
+  "success": true,
+  "data": {
+    "cursor": "xhs-cursor-1",
+    "has_more": false,
+    "comments": [
+      {
+        "id": "xhs-c-1001",
+        "content": "求链接，油头能用吗",
+        "create_time": "2026-12-25T14:00:00+08:00",
+        "like_count": 12,
+        "user_info": {
+          "nickname": "小鹿不迷路",
+          "user_id": "u-1001"
+        },
+        "sub_comments": [
+          {
+            "id": "xhs-c-1001-r1",
+            "content": "第二款适合油头～",
+            "create_time": "2026-12-25T14:05:00+08:00",
+            "like_count": 2,
+            "user_info": {
+              "nickname": "测评作者"
+            }
+          },
+          {
+            "id": "xhs-c-1001-r2",
+            "content": "同问价格",
+            "create_time": "2026-12-25T14:20:00+08:00",
+            "like_count": 0,
+            "user_info": {
+              "nickname": "路人乙"
+            }
+          }
+        ]
+      },
+      {
+        "id": "xhs-c-1002",
+        "content": "第三款空瓶了！",
+        "create_time": "2026-12-25T15:00:00+08:00",
+        "like_count": 30,
+        "user_info": {
+          "nickname": "栗子"
+        },
+        "sub_comments": [
+          {
+            "id": "xhs-c-1002-r1",
+            "content": "真的很好用～回购两次",
+            "create_time": "2026-12-25T15:10:00+08:00",
+            "like_count": 4,
+            "user_info": {
+              "nickname": "测评作者"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

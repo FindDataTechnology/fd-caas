@@ -87,6 +87,21 @@
         "citation_record"
       ],
       "notes": "引用写/读/门/验全套都在 hosted 面（运行时注册）；citation_record 写入引用存证但属对外可用的 hosted 工具。"
+    },
+    {
+      "group": "content-loop",
+      "level": "internal",
+      "tools": [
+        "content_item_create",
+        "content_item_get",
+        "content_item_list",
+        "content_item_update",
+        "engagement_collect",
+        "engagement_list",
+        "metrics_collect",
+        "metrics_query"
+      ],
+      "notes": "视频内容闭环本地工具面（add-video-content-loop）：内容台账读写 + 评论/指标采集落库；仅本地 stdio 面（采集依赖平台登录态与本地库），hosted 不注册。"
     }
   ],
   "rules": {
@@ -115,7 +130,16 @@
       "video_job_status",
       "voiceover_assemble"
     ],
-    "internal_tools": [],
-    "note": "以现网 hosted 运行时 23 工具为准；hosted 面==commercial 面（publish_* 六件运行时不注册，故不在内）。citation_* 四件全 commercial。reference_clips_check 仅本地/stdio 维护面。"
+    "internal_tools": [
+      "content_item_create",
+      "content_item_get",
+      "content_item_list",
+      "content_item_update",
+      "engagement_collect",
+      "engagement_list",
+      "metrics_collect",
+      "metrics_query"
+    ],
+    "note": "以现网 hosted 运行时 23 工具为准；hosted 面==commercial 面（publish_* 六件与 content-loop 八件为 internal，hosted 运行时不注册，故不在内）。citation_* 四件全 commercial。reference_clips_check 仅本地/stdio 维护面。"
   }
 }

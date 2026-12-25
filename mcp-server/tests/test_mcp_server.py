@@ -115,7 +115,7 @@ class TestRegistry:
 
 class TestToolSurface:
     def test_all_tools_registered(self):
-        """Wave1 canonical surface: 17 hosted tools + 6 publish (stdio 23), no aliases."""
+        """Canonical stdio surface: 23 hosted + 6 publish + 1 maintenance + 8 content-loop = 38, no aliases."""
         import importlib
         main_mod = importlib.import_module("mcp_server.main")
 
@@ -132,6 +132,9 @@ class TestToolSurface:
             "registry_list_generators", "registry_describe_generator",
             "source_search", "source_domains",
             "citation_record", "citation_list", "citation_gate", "citation_verify",
+            "content_item_create", "content_item_get", "content_item_list",
+            "content_item_update", "engagement_collect", "engagement_list",
+            "metrics_collect", "metrics_query",
         ]
         for expected in canonical:
             assert expected in tools, f"missing tool {expected}"
@@ -139,7 +142,7 @@ class TestToolSurface:
         for pub in ["publish_video", "publish_article", "publish_validate_ready",
                     "publish_get_config", "publish_simulate", "publish_record"]:
             assert pub in tools, f"missing tool {pub}"
-        assert len(tools) == 30, tools
+        assert len(tools) == 38, tools
         # retired tools + legacy aliases are gone
         for gone in ["orchestrate_brainstorm", "orchestrate_voiceover",
                      "generate_cover", "generate_video",

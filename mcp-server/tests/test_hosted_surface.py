@@ -7,11 +7,13 @@ CANONICAL_TOOLS filtered by is_hosted() when the module loads), so flipping
 VAAS_HOSTED inside this pytest process cannot re-register the surface — a
 subprocess per state is the reliable isolation.
 
-  stdio  (default)            → 30 tools: 24 hosted + 6 publish (stdio-only plane)
-  hosted (VAAS_HOSTED=1)      → 23 tools; publish_* gone, orchestrate_*/legacy
-                                aliases gone, reference_clips_check (maintenance,
-                                global ref assets) gone, and a publish_video tool
-                                call is rejected (Unknown tool — nothing executes).
+  stdio  (default)            → 38 tools: 23 hosted + 6 publish + 1 maintenance
+                                + 8 content-loop (local ledger/collection, stdio-only)
+  hosted (VAAS_HOSTED=1)      → 23 tools; publish_* gone, content-loop 8 gone,
+                                orchestrate_*/legacy aliases gone,
+                                reference_clips_check (maintenance, global ref
+                                assets) gone, and a publish_video tool call is
+                                rejected (Unknown tool — nothing executes).
 """
 
 import functools
@@ -43,7 +45,13 @@ PUBLISH_TOOLS = [
     "publish_video", "publish_article", "publish_validate_ready",
     "publish_get_config", "publish_simulate", "publish_record",
 ]
-STDIO_TOOLS = HOSTED_TOOLS + PUBLISH_TOOLS + ["reference_clips_check"]
+# add-video-content-loop (M1): local content ledger + engagement/metrics collection
+CONTENT_LOOP_TOOLS = [
+    "content_item_create", "content_item_get", "content_item_list", "content_item_update",
+    "engagement_collect", "engagement_list", "metrics_collect", "metrics_query",
+]
+STDIO_TOOLS = (HOSTED_TOOLS + PUBLISH_TOOLS + ["reference_clips_check"]
+               + CONTENT_LOOP_TOOLS)
 
 # Retired in Wave1 and must never resurface (legacy aliases included).
 RETIRED_TOOLS = [
@@ -99,12 +107,14 @@ def _probe(hosted: bool, call_publish: bool) -> dict:
 
 
 class TestStdioSurface:
-    """Default mode: full 30-tool surface, publish plane included."""
+    """Default mode: full 38-tool surface, publish plane + content-loop included."""
 
-    def test_stdio_surface_is_30_exact(self):
+    def test_stdio_surface_is_38_exact(self):
         names = _probe(hosted=False, call_publish=False)["names"]
         assert sorted(names) == sorted(STDIO_TOOLS), names
-        assert len(names) == 30
+        assert len(names) == 38
+        for tool in CONTENT_LOOP_TOOLS:
+            assert tool in names, f"missing content-loop tool {tool}"
         for gone in RETIRED_TOOLS:
             assert gone not in names, f"retired tool still registered: {gone}"
 
@@ -123,6 +133,10 @@ class TestHostedSurface:
     def test_publish_plane_not_registered(self, hosted_names):
         leaked = [n for n in hosted_names if n.startswith("publish")]
         assert leaked == [], f"publish tools leaked into hosted surface: {leaked}"
+
+    def test_content_loop_tools_not_registered(self, hosted_names):
+        leaked = [n for n in hosted_names if n in CONTENT_LOOP_TOOLS]
+        assert leaked == [], f"content-loop tools leaked into hosted surface: {leaked}"
 
     def test_retired_tools_and_aliases_gone(self, hosted_names):
         for gone in RETIRED_TOOLS:

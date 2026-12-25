@@ -11,6 +11,8 @@ Single MCP server exposing namespaced tools:
   publish_*     multi-platform publish + validate/config/simulate/record
   assets_*      material store queries (+ brand asset tree via assets_get kind)
   registry_*    generation method discovery
+  content_item_* / engagement_* / metrics_*
+                video content loop local ledger + collection (stdio-only, M1)
 
 Wave1 (add-presentation-plane): orchestrate_*/generate_cover/generate_video(同步)/
 Remotion discovery 工具与全部 legacy aliases 已退役；generate_cover 保留为
@@ -55,6 +57,10 @@ from .tools.assets import assets_list, assets_get, assets_stats
 from .tools.registry_tools import registry_list_generators, registry_describe_generator
 from .tools.source import source_search, source_domains
 from .tools.citations import citation_record, citation_list, citation_gate, citation_verify
+from .tools.content_loop import (
+    content_item_create, content_item_get, content_item_list, content_item_update,
+    engagement_collect, engagement_list, metrics_collect, metrics_query,
+)
 
 mcp = FastMCP("VAAS")
 
@@ -63,10 +69,14 @@ mcp = FastMCP("VAAS")
 # reference_clips_check is a maintenance tool: it walks EVERY active voice and
 # would delete/rebuild global reference assets, so it stays on the local/admin
 # (stdio) surface only (fix-reference-clips-hosted-global).
+# content loop (add-video-content-loop) is local-only: collection depends on
+# platform login state + the local ledger, so hosted stays at 23 tools.
 HOSTED_EXCLUDED = {
     publish_video, publish_article,
     publish_validate_ready, publish_get_config, publish_simulate, publish_record,
     reference_clips_check,
+    content_item_create, content_item_get, content_item_list, content_item_update,
+    engagement_collect, engagement_list, metrics_collect, metrics_query,
 }
 
 CANONICAL_TOOLS = [
@@ -83,6 +93,9 @@ CANONICAL_TOOLS = [
     # publish plane: stdio-only (hosted surface excludes it, ADR-0004)
     publish_video, publish_article,
     publish_validate_ready, publish_get_config, publish_simulate, publish_record,
+    # content loop: stdio-only local ledger + engagement/metrics collection
+    content_item_create, content_item_get, content_item_list, content_item_update,
+    engagement_collect, engagement_list, metrics_collect, metrics_query,
 ]
 for fn in CANONICAL_TOOLS:
     if is_hosted() and fn in HOSTED_EXCLUDED:

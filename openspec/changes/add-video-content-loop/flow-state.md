@@ -40,3 +40,28 @@ decision_program: >-
   - fd-caas 已加 `github` remote（同 origin URL，`git@github.com:FindDataTechnology/fd-caas.git`），
     让 verifier 的 CI 判据能取到公开仓 slug；
   - launchd `cloud.finddata.tide-dispatch` 仍为 disabled（无泵进程）→ 尚未真派（wave 需泵消费）。
+
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`，叠在 M12 console `drive/add-video-content-console` 3f767760 上；
+  原 design-only 远端分支 `origin/drive/add-video-content-loop` @127178e3 保留不覆盖）。
+- 状态：**实现已落盘、待审/待合入**（用户「继续迭代吧」→ 本 worktree 直接实现 1.1–1.6；未启用 Tide 泵、
+  未派独立 review/verify 卡）。
+- 落盘内容：
+  - 1.1 5 张表 DDL（fc8a5840 已在 `database.py`）+ `tests/test_content_loop_schema.py`；
+  - 1.2 `content_loop/state.py` + `store.py`（create_item/get_item 带 distributions/list_items/update_item，
+    状态机校验，updated_at 刷新）+ `__init__.py` re-export + `tests/test_content_loop_ledger.py`；
+  - 1.3 `content_loop/adapters.py`（normalize_comments/normalize_metrics/ADAPTERS/AdapterError）+
+    `tests/fixtures/{comments,metrics}_{xiaohongshu,douyin}.json` + `tests/test_content_loop_adapters.py`；
+  - 1.4 `content_loop/collect.py`（upsert_comments ON CONFLICT 幂等、list_comments、collect_metrics 同日
+    upsert/失败 error 行、query_metrics）+ `tests/test_content_loop_collect.py`；
+  - 1.5 `mcp_server/tools/content_loop.py` 8 工具 + `main.py`（CANONICAL_TOOLS/HOSTED_EXCLUDED）+
+    `tool-surface.json` content-loop internal 组 + `tests/test_hosted_surface.py`（stdio 38 / hosted 23）+
+    `tests/test_mcp_server.py`（canonical 38）+ `tests/test_content_loop_tools.py`；
+  - 1.6 `mcp-server/scripts/story_probe_content_loop.py`（9 场景，`<id | all>` CLI，独立临时 VAAS_DB_PATH）。
+- 判据实跑：见 `tasks.md` 实现备注（新测试 74 passed；全量 801 passed, 25 skipped；9 个 PROBE OK；
+  openspec strict valid；selfcheck SELFCHECK OK；蓝图机检 OK — 12 story(ies), version 11；M12 console 探针 5 OK）。
+- 环境备注：本机 `scripts/ci-local.sh` 红在离线 venv 缺 `patchright` 与 `cd mcp-server` 收集时 `scripts`
+  导入路径两处环境项（console 分支同样复现），非本 change 引入；其余段绿，CI 以公开仓 workflow 为准。
+- 非目标（留后续）：真实平台 fetcher（M4）、归因 v0（M2）、审片/回复写闸（M6/M7 的写动作）、facet 内嵌页面。
