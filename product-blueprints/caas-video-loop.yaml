@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 1
+version: 2
 updated: 2026-12-25
 domain: caas-video-loop
 
@@ -226,7 +226,7 @@ user_stories:
       看到上一轮从数据与评论里提炼的 lessons（什么题材 / 钩子 / 平台有效），
       并能在下一次选题时按类型读回来
     so_that: 选题不是拍脑袋，上一轮的证据真的进入了下一轮
-    status: draft
+    status: ready
     roles: [r-video-fleet, r-operator]
     acceptance:
       - id: acc-cvl-lessons-1
@@ -239,6 +239,9 @@ user_stories:
         given: 样本不足（只有 1 条已发布内容有快照）
         when: 跑归因 v0
         then: 不产出 lesson，返回 insufficient_sample 的说明，不伪造结论
+    links:
+      changes: [add-video-content-attribution]
+      repos: [fd-caas]
 
   - id: us-cvl-review-gate
     title: 审片闸：reviewed 之前不得进入发布确认清单
@@ -327,3 +330,9 @@ history:
       首版：用户 2026-12-25 拍板五项决策（评论先审后发+白名单自动 / 首批小红书+抖音 /
       新建 video-studio-fleet 7 岗 / 剪辑环双轨 EDL+ffmpeg+HyperFrames 包装 /
       P0 先做评论采集+数据采集+台账+归因 v0）后落盘「视频内容飞轮」蓝图。
+  - version: 2
+    date: 2026-12-25
+    note: >-
+      us-cvl-lessons-feedback 由 draft 升 ready 并挂 change add-video-content-attribution
+      （归因 v0：metrics_snapshots + comment_threads → content_notes kind=lesson，样本门 +
+      相关措辞 + confidence + expires_at；小样本 insufficient_sample 不写库）。
