@@ -65,6 +65,8 @@ from .tools.content_loop import (
     review_submit,
     inbox_list,
     content_item_timeline,
+    metric_dictionary,
+    metrics_weekly_review,
 )
 
 mcp = FastMCP("VAAS")
@@ -87,6 +89,8 @@ HOSTED_EXCLUDED = {
     review_submit,
     inbox_list,
     content_item_timeline,
+    metric_dictionary,
+    metrics_weekly_review,
 }
 
 CANONICAL_TOOLS = [
@@ -111,6 +115,8 @@ CANONICAL_TOOLS = [
     review_submit,
     inbox_list,
     content_item_timeline,
+    metric_dictionary,
+    metrics_weekly_review,
 ]
 for fn in CANONICAL_TOOLS:
     if is_hosted() and fn in HOSTED_EXCLUDED:

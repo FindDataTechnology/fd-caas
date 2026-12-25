@@ -11,6 +11,7 @@ from typing import Optional
 from ..db import database
 
 from ..content_loop import collect, fetchers, inbox, replay, reply, review, store
+from ..content_loop import metrics as metrics_core
 from ..content_loop.fetchers import FetchError
 from ..content_loop.reply import ReplyError
 
@@ -495,3 +496,23 @@ def content_item_timeline(item_id_or_slug: str, limit: int = 100) -> dict:
             return {"ok": False, "error": "invalid_limit", "allowed": "1..500"}
         raise
     return {"ok": True, **data}
+
+
+# ─── M11 add-video-metrics-system：指标体系（2 工具） ────────────────────────
+
+
+def metric_dictionary() -> dict:
+    """四层指标字典（产出 / 质量 / 效果 / 闭环，24 个指标的定义、公式、口径、归属与阈值策略）。只读。"""
+    return {"ok": True, **metrics_core.metric_dictionary()}
+
+
+def metrics_weekly_review(anchor: Optional[str] = None) -> dict:
+    """按自然周（Asia/Shanghai 周一至周日）的指标复盘面：九槽周合计 + 平台互动率中位数与基线判定 +
+    质量三率与闭环两指标。只读。"""
+    try:
+        return {"ok": True, **metrics_core.weekly_review(anchor=anchor)}
+    except ValueError as exc:
+        code = str(exc)
+        if code not in ("invalid_day", "invalid_now"):
+            raise
+        return {"ok": False, "error": code}

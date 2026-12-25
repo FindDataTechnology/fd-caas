@@ -39,3 +39,17 @@ decision_program: >-
 - 状态：已立 change、未派发（用户 2026-12-25 晚「不用实测，继续迭代」）。
 - 非目标（留后续）：facet 视图 / 值班位消费周复盘、自动周报推送、图表可视化、M11 之外的内容管理
   （add-video-content-loop 等 M1–M10）落地与实测。
+
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`；M11 落在这里，不另开 worktree）。
+- 状态：**实现已落盘、待审/待合入**（用户「全部做」→ 本 worktree 直接实现 1.1–1.3；未启用 Tide 泵）。
+- 落盘：`content_loop/metrics.py` 复用 M12 既有实现（只读：字典 24 条 / 派生五率 / 三策略判定 / CST 自然周 /
+  周复盘九槽 + effect 基线 + quality + loop + evaluations）；`tools/content_loop.py` 新增 `metric_dictionary()` 与
+  `metrics_weekly_review(anchor=None)`（`invalid_day` → `{ok:false, error:"invalid_day"}`，成功 `{ok:true, **...}`）；
+  `main.py` + `tool-surface.json` 登记两工具（stdio 49 / content-loop 19 / hosted 23）；
+  `tests/test_content_loop_metrics.py`、`tests/test_content_loop_metrics_tool.py`、
+  `scripts/story_probe_metrics_system.py`。
+- 判据实跑：见 tasks.md 实现备注（新测试 27 + 6 passed；5 个 PROBE OK；selfcheck OK；openspec strict valid）。
+
