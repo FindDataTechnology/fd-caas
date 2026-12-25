@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>视频内容控制台</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #ffffff; --ink: #1d2129; --muted: #6b7280; --line: #e5e7eb; --accent: #2563eb; --warn: #b45309; --ok: #047857; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1115; --card: #171a21; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a; --accent: #60a5fa; --warn: #f59e0b; --ok: #34d399; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; font: 14px/1.55 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .summary { color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-size: 12px; white-space: nowrap; }
+  .chip.ok { color: var(--ok); border-color: var(--ok); }
+  .chip.no_data { color: var(--muted); }
+  .chip.pending { color: var(--warn); border-color: var(--warn); }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 5px 10px; }
+  button:hover { border-color: var(--accent); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  .inbox-grid { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 10px; }
+  .inbox-cell { text-align: left; padding: 10px 12px; border-radius: 10px; }
+  .inbox-cell b { display: block; font-size: 22px; margin-top: 2px; }
+  .inbox-cell[aria-pressed="true"] { border-color: var(--accent); outline: 1px solid var(--accent); }
+  #inbox-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .inbox-row { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+  .inbox-row small { color: var(--muted); }
+  .slots { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .slot { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; min-width: 86px; }
+  .slot .label { color: var(--muted); font-size: 12px; }
+  .slot .value { font-size: 16px; font-weight: 600; }
+  .slot.no_data .value { color: var(--muted); font-weight: 400; }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  select, input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  main { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .board { display: flex; flex-direction: column; gap: 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
+  .card[aria-current="true"] { border-color: var(--accent); }
+  .card .title { font-weight: 600; }
+  .card .meta { color: var(--muted); font-size: 12px; margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .detail { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-height: 200px; }
+  .detail h3 { margin: 0 0 6px; font-size: 17px; }
+  .detail h4 { margin: 14px 0 6px; font-size: 13px; color: var(--muted); }
+  video { width: 100%; max-height: 480px; border-radius: 8px; background: #000; display: block; margin: 6px 0; }
+  .kv { display: grid; grid-template-columns: 96px 1fr; gap: 4px 10px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; word-break: break-all; }
+  .list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+  .list li { border-left: 2px solid var(--line); padding-left: 8px; }
+  .muted { color: var(--muted); }
+  .error { background: #fee2e2; color: #991b1b; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="error" class="error" hidden></div>
+
+<header>
+  <h1>视频内容控制台</h1>
+  <div id="summary" class="summary"></div>
+  <button id="refresh" type="button">刷新</button>
+</header>
+
+<section id="inbox">
+  <h2>闸口待办</h2>
+  <div class="inbox-grid">
+    <button class="inbox-cell" type="button" data-bucket="review" aria-pressed="false">待审片<b id="cnt-review">0</b></button>
+    <button class="inbox-cell" type="button" data-bucket="confirm" aria-pressed="false">待确认发布<b id="cnt-confirm">0</b></button>
+    <button class="inbox-cell" type="button" data-bucket="reply" aria-pressed="false">待审回复<b id="cnt-reply">0</b></button>
+    <button class="inbox-cell" type="button" data-bucket="escalated" aria-pressed="false">已升级线索<b id="cnt-escalated">0</b></button>
+  </div>
+  <div id="inbox-list"></div>
+</section>
+
+<section id="weekly">
+  <h2>本周复盘</h2>
+  <div id="weekly-range" class="muted"></div>
+  <div id="weekly-slots" class="slots"></div>
+  <div id="weekly-platforms"></div>
+</section>
+
+<section>
+  <div class="filters">
+    <select id="status-filter" aria-label="状态筛选"></select>
+    <input id="search" type="search" placeholder="搜索标题 / slug" aria-label="搜索">
+    <button id="apply" type="button">查询</button>
+  </div>
+  <main>
+    <div id="board" class="board"></div>
+    <aside id="detail" class="detail">
+      <p class="muted">点左侧任一条内容，看审片结论、成片、分发、指标与时间线。</p>
+    </aside>
+  </main>
+</section>
+
+<p class="muted">只读窗口：审片 / 回复审批 / 状态推进等拍板动作请走 MCP 工具（如 review_submit、engagement_reply、content_item_update）。</p>
+
+<template id="tpl-video"><video controls preload="metadata"></video></template>
+
+<script>
+(function () {
+  "use strict";
+
+  var STATUS_LABELS = {
+    idea: "选题", scripted: "脚本", produced: "成片待审", reviewed: "已过审",
+    confirmed: "待发布", publishing: "分发中", published: "已发布",
+    engaging: "互动中", analyzed: "已归因", learned: "已复盘"
+  };
+  var PENDING_LABELS = { review: "待审片", confirm: "待确认发布" };
+
+  var state = { inbox: null, bucket: null, currentId: null };
+
+  function $(id) { return document.getElementById(id); }
+
+  function showError(msg) {
+    var box = $("error");
+    if (msg) { box.textContent = msg; box.hidden = false; }
+    else { box.textContent = ""; box.hidden = true; }
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) { node.className = cls; }
+    if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+
+  function fetchJSON(path) {
+    return fetch(path, { cache: "no-store" }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok) {
+          var code = (data && data.error) || ("http_" + resp.status);
+          var err = new Error(code);
+          err.status = resp.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function params(obj) {
+    var parts = [];
+    Object.keys(obj).forEach(function (k) {
+      var v = obj[k];
+      if (v !== undefined && v !== null && v !== "") {
+        parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(v));
+      }
+    });
+    return parts.length ? ("?" + parts.join("&")) : "";
+  }
+
+  // ── 状态筛选下拉 ──
+  function initStatusFilter() {
+    var sel = $("status-filter");
+    sel.appendChild(new Option("全部状态", ""));
+    Object.keys(STATUS_LABELS).forEach(function (k) {
+      var opt = new Option(STATUS_LABELS[k], k);
+      sel.appendChild(opt);
+    });
+  }
+
+  // ── 头部汇总 ──
+  function renderSummary(board) {
+    var box = $("summary");
+    box.textContent = "";
+    if (!board.available) {
+      box.appendChild(el("span", "chip no_data", "还没有内容台账数据（content_items 为空）"));
+      return;
+    }
+    box.appendChild(el("span", "chip", "共 " + board.total + " 条"));
+    var counts = board.counts_by_status || {};
+    Object.keys(counts).forEach(function (k) {
+      if (counts[k] > 0) {
+        box.appendChild(el("span", "chip", (STATUS_LABELS[k] || k) + " " + counts[k]));
+      }
+    });
+  }
+
+  // ── 台账列表 ──
+  function renderBoard(board) {
+    var box = $("board");
+    box.textContent = "";
+    if (!board.items.length) {
+      box.appendChild(el("p", "muted", board.available ? "没有匹配的内容。" : "还没有内容台账数据。"));
+      return;
+    }
+    board.items.forEach(function (row) {
+      var card = el("div", "card");
+      card.setAttribute("data-id", row.id);
+      if (state.currentId === row.id) { card.setAttribute("aria-current", "true"); }
+      card.appendChild(el("div", "title", row.title || row.slug || row.id));
+      var meta = el("div", "meta");
+      meta.appendChild(el("span", "chip", row.status_label || row.status));
+      if (row.pending) {
+        meta.appendChild(el("span", "chip pending", PENDING_LABELS[row.pending] || row.pending));
+      }
+      if (row.slug) { meta.appendChild(el("span", "muted", row.slug)); }
+      (row.platforms || []).forEach(function (p) {
+        meta.appendChild(el("span", "chip", p));
+      });
+      meta.appendChild(el("span", "muted", row.updated_at || ""));
+      card.appendChild(meta);
+      card.addEventListener("click", function () { openItem(row.id); });
+      box.appendChild(card);
+    });
+  }
+
+  // ── 闸口待办 ──
+  function renderInbox(data) {
+    state.inbox = data;
+    var c = data.counts || {};
+    ["review", "confirm", "reply", "escalated"].forEach(function (k) {
+      $("cnt-" + k).textContent = (c[k] !== undefined ? c[k] : 0);
+    });
+    renderBucket();
+  }
+
+  function renderBucket() {
+    var box = $("inbox-list");
+    box.textContent = "";
+    var data = state.inbox;
+    if (!data || !state.bucket) { return; }
+    var rows = data[state.bucket] || [];
+    if (!rows.length) {
+      box.appendChild(el("p", "muted", "这一组没有待办。"));
+      return;
+    }
+    rows.forEach(function (row) {
+      var item = el("div", "inbox-row");
+      if (state.bucket === "review" || state.bucket === "confirm") {
+        item.appendChild(el("div", null, (row.title || row.slug || row.id)));
+        var small = el("small", null, [STATUS_LABELS[row.status] || row.status, row.slug || "", row.updated_at || ""].join(" · "));
+        item.appendChild(small);
+        item.addEventListener("click", function () { openItem(row.slug || row.id); });
+      } else {
+        var head = [row.platform || "", row.author || "", row.category || "", "升级"].join(" · ");
+        item.appendChild(el("div", null, row.text || "(无正文)"));
+        item.appendChild(el("small", null, head));
+        if (state.bucket === "reply" && row.draft_text) {
+          item.appendChild(el("div", "muted", "草稿：" + row.draft_text));
+        }
+        if (row.content_item_id) {
+          item.addEventListener("click", function () { openItem(row.content_item_id); });
+        }
+      }
+      box.appendChild(item);
+    });
+  }
+
+  // ── 本周复盘 ──
+  function renderWeekly(weekly) {
+    $("weekly-range").textContent = (weekly.week_start || "") + " ~ " + (weekly.week_end || "");
+    var slotsBox = $("weekly-slots");
+    slotsBox.textContent = "";
+    var slots = (weekly.output && weekly.output.slots) || [];
+    slots.forEach(function (slot) {
+      var card = el("div", "slot " + (slot.status || "no_data"));
+      card.appendChild(el("div", "label", slot.label + "（" + (slot.unit || "") + "）"));
+      var val = (slot.status === "ok") ? slot.display : (slot.display || "无数据");
+      card.appendChild(el("div", "value", val));
+      slotsBox.appendChild(card);
+    });
+
+    var pf = $("weekly-platforms");
+    pf.textContent = "";
+    var platforms = (weekly.effect && weekly.effect.platforms) || {};
+    var names = Object.keys(platforms);
+    if (!names.length) {
+      pf.appendChild(el("p", "muted", "本周还没有平台快照。"));
+      return;
+    }
+    names.forEach(function (name) {
+      var p = platforms[name];
+      var median = (p.engagement_rate_median === null || p.engagement_rate_median === undefined)
+        ? "—" : p.engagement_rate_median;
+      var line = name + " · " + p.items + " 条快照 · 互动率中位数 " + median + " · 判定 " + (p.state || "—");
+      pf.appendChild(el("div", "chip", line));
+    });
+  }
+
+  // ── 详情 ──
+  function openItem(id) {
+    state.currentId = id;
+    var cards = document.querySelectorAll(".card");
+    Array.prototype.forEach.call(cards, function (c) {
+      if (c.getAttribute("data-id") === id) { c.setAttribute("aria-current", "true"); }
+      else { c.removeAttribute("aria-current"); }
+    });
+    fetchJSON("/api/content/item/" + encodeURIComponent(id)).then(function (v) {
+      renderDetail(v);
+    }).catch(function (err) {
+      showError("加载详情失败：" + err.message);
+    });
+  }
+
+  function kv(list) {
+    var dl = el("dl", "kv");
+    list.forEach(function (pair) {
+      if (pair[1] === undefined || pair[1] === null || pair[1] === "") { return; }
+      dl.appendChild(el("dt", null, pair[0]));
+      dl.appendChild(el("dd", null, pair[1]));
+    });
+    return dl;
+  }
+
+  function renderDetail(v) {
+    var box = $("detail");
+    box.textContent = "";
+    var item = v.item || {};
+    box.appendChild(el("h3", null, item.title || item.slug || item.id));
+    box.appendChild(kv([
+      ["状态", (STATUS_LABELS[item.status] || item.status || "")],
+      ["slug", item.slug || ""],
+      ["campaign", item.campaign || ""],
+      ["更新时间", item.updated_at || ""]
+    ]));
+
+    // 成片
+    box.appendChild(el("h4", null, "成片"));
+    if (!v.clips || !v.clips.length) {
+      box.appendChild(el("p", "muted", "还没有成片文件（assets 无同 slug 的 video 行）。"));
+    } else {
+      v.clips.forEach(function (clip) {
+        if (clip.playable && clip.media_url) {
+          var tpl = $("tpl-video");
+          var node = tpl.content.firstElementChild.cloneNode(true);
+          node.setAttribute("src", clip.media_url);
+          node.setAttribute("controls", "controls");
+          node.setAttribute("preload", "metadata");
+          box.appendChild(node);
+          box.appendChild(el("div", "muted", clip.name));
+        } else {
+          box.appendChild(el("div", "muted", clip.name + "（文件不在 downloads，无法播放）"));
+        }
+      });
+    }
+
+    // 审片结论
+    box.appendChild(el("h4", null, "审片结论"));
+    var review = v.review;
+    if (review && typeof review === "object") {
+      var issues = review.issues;
+      var issueCount = Array.isArray(issues) ? issues.length : (issues ? 1 : 0);
+      box.appendChild(kv([
+        ["passed", review.passed === undefined || review.passed === null ? "—" : String(review.passed)],
+        ["reviewer", review.reviewer || ""],
+        ["问题数", String(issueCount)],
+        ["reviewed_at", review.reviewed_at || ""]
+      ]));
+    } else {
+      box.appendChild(el("p", "muted", "还没有审片记录。"));
+    }
+
+    // 分发
+    box.appendChild(el("h4", null, "分发"));
+    if (!v.distributions || !v.distributions.length) {
+      box.appendChild(el("p", "muted", "还没有分发记录。"));
+    } else {
+      var ul = el("ul", "list");
+      v.distributions.forEach(function (d) {
+        var li = el("li");
+        li.appendChild(el("span", null, (d.platform || "") + " · " + (d.status || "") + " · " + (d.published_at || "")));
+        if (d.url) {
+          li.appendChild(document.createTextNode(" "));
+          var a = el("a", null, "打开");
+          a.href = d.url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          li.appendChild(a);
+        }
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    }
+
+    // 指标
+    box.appendChild(el("h4", null, "指标"));
+    var metricNames = Object.keys(v.metrics || {});
+    if (!metricNames.length) {
+      box.appendChild(el("p", "muted", "还没有指标快照。"));
+    } else {
+      var ul2 = el("ul", "list");
+      metricNames.forEach(function (p) {
+        var m = v.metrics[p];
+        var text;
+        if (m.metrics) {
+          text = p + " · 播放 " + m.metrics.views + " · 赞 " + m.metrics.likes + " · 评 " +
+            m.metrics.comments + " · 藏 " + m.metrics.collects + " · 转 " + m.metrics.shares +
+            " · 互动率 " + (m.engagement_rate === null ? "—" : m.engagement_rate) +
+            " · " + (m.fetched_at || "");
+        } else {
+          text = p + " · 快照状态 " + (m.status || "error") + " · " + (m.fetched_at || "");
+        }
+        ul2.appendChild(el("li", null, text));
+      });
+      box.appendChild(ul2);
+    }
+
+    // 评论与回复
+    var c = v.comments || {};
+    box.appendChild(el("h4", null, "评论与回复"));
+    box.appendChild(el("div", null, "线程 " + (c.threads || 0) + " · 消息 " + (c.messages || 0) +
+      " · 待审回复 " + (c.pending_review || 0) + " · 已升级 " + (c.escalated || 0)));
+
+    // lessons
+    box.appendChild(el("h4", null, "复盘结论（lessons）"));
+    if (!v.lessons || !v.lessons.length) {
+      box.appendChild(el("p", "muted", "还没有复盘结论。"));
+    } else {
+      var ul3 = el("ul", "list");
+      v.lessons.forEach(function (l) {
+        ul3.appendChild(el("li", null, (l.observation || "(无 observation)") +
+          (l.confidence === null || l.confidence === undefined ? "" : (" · 置信 " + l.confidence))));
+      });
+      box.appendChild(ul3);
+    }
+
+    // 时间线
+    box.appendChild(el("h4", null, "时间线"));
+    var events = (v.timeline && v.timeline.events) || [];
+    if (!events.length) {
+      box.appendChild(el("p", "muted", "还没有事件。"));
+    } else {
+      var ul4 = el("ul", "list");
+      events.forEach(function (ev) {
+        ul4.appendChild(el("li", null, (ev.at || "—") + " · " + ev.type));
+      });
+      box.appendChild(ul4);
+    }
+  }
+
+  // ── 加载 ──
+  function loadBoard() {
+    var st = $("status-filter").value;
+    var q = $("search").value;
+    return fetchJSON("/api/content/board" + params({ status: st, q: q })).then(function (board) {
+      renderSummary(board);
+      renderBoard(board);
+    });
+  }
+
+  function loadInbox() {
+    return fetchJSON("/api/content/inbox").then(renderInbox);
+  }
+
+  function loadWeekly() {
+    return fetchJSON("/api/content/weekly").then(renderWeekly);
+  }
+
+  function loadAll() {
+    showError("");
+    Promise.all([loadBoard(), loadInbox(), loadWeekly()]).catch(function (err) {
+      showError("加载失败：" + err.message);
+    });
+  }
+
+  // ── 事件绑定 ──
+  initStatusFilter();
+  $("refresh").addEventListener("click", loadAll);
+  $("apply").addEventListener("click", function () { loadBoard().catch(function (e) { showError(e.message); }); });
+  $("search").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { $("apply").click(); }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".inbox-cell"), function (btn) {
+    btn.addEventListener("click", function () {
+      var bucket = btn.getAttribute("data-bucket");
+      state.bucket = (state.bucket === bucket) ? null : bucket;
+      Array.prototype.forEach.call(document.querySelectorAll(".inbox-cell"), function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-bucket") === state.bucket ? "true" : "false");
+      });
+      renderBucket();
+    });
+  });
+
+  loadAll();
+})();
+</script>
+</body>
+</html>

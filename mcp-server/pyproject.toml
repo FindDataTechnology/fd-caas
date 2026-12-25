@@ -26,7 +26,8 @@ dev = [
 mcp_server = ["registry.json", "sources.json", "generators/voices_manifest.json",
     "templates/doc/*/template.json", "templates/doc/*/style.css",
     "templates/echarts/echarts.min.js", "templates/echarts/echarts-theme.json",
-    "templates/bgm/*.mp3", "templates/bgm/licenses.json"]
+    "templates/bgm/*.mp3", "templates/bgm/licenses.json",
+    "templates/console/*.html"]
 
 [build-system]
 requires = ["setuptools>=61.0"]

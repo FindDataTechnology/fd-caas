@@ -259,6 +259,91 @@ def init_schema(db_path: Optional[Path] = None) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_citations_asset ON citations(asset_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_citations_owner ON citations(owner, created_at)")
 
+    # ─── Video content loop ledger (openspec: add-video-content-loop / M1) ─
+    # 内容级台账：content_items 为根，下挂评论线程 / 评论消息 / 指标快照 / 复盘笔记。
+    # 全部 CREATE TABLE IF NOT EXISTS（幂等、只增不改），旧库升级后新增 5 张表。
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS content_items (
+            id TEXT PRIMARY KEY,
+            slug TEXT UNIQUE,
+            title TEXT,
+            campaign TEXT,
+            status TEXT NOT NULL DEFAULT 'idea',
+            source_evidence JSON,
+            script JSON,
+            storyboard JSON,
+            review JSON,
+            variants JSON,
+            engagement JSON,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_content_items_status ON content_items(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_content_items_slug ON content_items(slug)")
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS comment_threads (
+            id TEXT PRIMARY KEY,
+            content_item_id TEXT NOT NULL REFERENCES content_items(id) ON DELETE CASCADE,
+            platform TEXT NOT NULL,
+            platform_comment_id TEXT NOT NULL,
+            parent_id TEXT,
+            author TEXT,
+            text TEXT,
+            category TEXT,
+            sentiment TEXT,
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'new',
+            UNIQUE(platform, platform_comment_id)
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_comment_threads_item"
+        " ON comment_threads(content_item_id, platform)"
+    )
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS comment_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
+            direction TEXT NOT NULL,  -- in|out
+            text TEXT,
+            drafted_by TEXT,
+            approved_by TEXT,
+            sent_at TEXT,
+            result TEXT
+        )
+    """)
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS metrics_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            content_item_id TEXT NOT NULL REFERENCES content_items(id) ON DELETE CASCADE,
+            platform TEXT NOT NULL,
+            fetched_at TEXT NOT NULL,
+            source TEXT,
+            payload JSON
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_metrics_item_time"
+        " ON metrics_snapshots(content_item_id, platform, fetched_at)"
+    )
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS content_notes (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,  -- profile|lesson
+            content_item_id TEXT,
+            note JSON,
+            confidence REAL,
+            expires_at TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     conn.commit()
     conn.close()
 

@@ -2,7 +2,7 @@
 
 lane: deep
 step1_goal: done | step2_explore: done | step3_blueprint: done | step4_change: done
-step5_dispatch: pending | step6_accept: pending | step7_archive: pending | step8_next: pending
+step5_dispatch: done | step6_accept: pending | step7_archive: pending | step8_next: pending
 
 decision_goal: >-
   2026-12-26 用户「生成产物的查看和管理的窗口有吗」→ 已如实答复（facet 通用「成果」页有、视频专属窗口没有：
@@ -37,6 +37,12 @@ decision_program: >-
   + 模块测试 / 1.2 content_loop/console_server.py + HTTP 测试 / **1.3 故事探针
   `mcp-server/scripts/story_probe_console.py`（终端 implement 卡）** / 2.1 review / 3.1 verify。
 - 5 张卡全部声明 harness: doubao-cdp（用户约束 2026-12-25：其他通道无额度）。
-- 状态：已立 change、未派发（用户 2026-12-25「不用实测，继续迭代」）。
+- 状态：**实现已落盘、待审/待合入**（2026-12-26 用户「现在就做吧」→ 本 worktree 直接实现 1.1/1.2/1.3；
+  未启用 Tide 泵、未派独立 review/verify 卡）。判据实跑：新测试 20 passed（模块 11 + HTTP 9）；
+  `console-api-exported` / `console-template-offline` / `console-server-routes-exported` / `console-server-cli-help` /
+  `story-probe-scenarios-present` OK；`story_probe_console.py all` → 5 个 `PROBE OK`；`openspec validate --strict` valid
+  （5 Requirement / 11 Scenario）；全量 `mcp-server/tests` 733 passed, 25 skipped；`selfcheck_surface.py` SELFCHECK OK；
+  蓝图机检 OK — 12 story(ies), version 11。依赖读面（M1 state/store + 5 张表 DDL、M8 inbox、M9 replay、M11 metrics）
+  按各自 design 的子集同 worktree 落地。
 - 非目标（留后续）：写动作（审片批准 / 回复审批按钮）、facet 内嵌页面、Range 流式播放、把
   fd-vaas-dashboard 的 /dashboard 指向本控制台、图表可视化、M1–M11 的落地与实测。
