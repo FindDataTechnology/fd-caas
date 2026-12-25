@@ -24,7 +24,12 @@ def _advance_to(item_id, target):
     chain = ["idea", "scripted", "produced", "reviewed", "confirmed",
              "publishing", "published"]
     for step in chain[1:chain.index(target) + 1]:
-        tools.content_item_update(item_id, status=step)
+        if step == "reviewed":
+            # M7 审片闸：reviewed 只能经 review_submit(passed=True) 进入
+            rv = tools.review_submit(item_id, True)
+            assert rv["ok"] is True and rv["status"] == "reviewed"
+        else:
+            tools.content_item_update(item_id, status=step)
 
 
 @pytest.fixture()

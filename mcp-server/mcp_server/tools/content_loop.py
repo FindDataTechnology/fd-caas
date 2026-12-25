@@ -10,7 +10,7 @@ from typing import Optional
 
 from ..db import database
 
-from ..content_loop import collect, fetchers, reply, store
+from ..content_loop import collect, fetchers, reply, review, store
 from ..content_loop.fetchers import FetchError
 from ..content_loop.reply import ReplyError
 
@@ -68,6 +68,22 @@ def content_item_update(
     status 走状态机校验：只允许沿链前进一步、同状态幂等、以及合法打回；非法跃迁抛 ValueError
     （文案含当前状态与允许的下一状态）且不写库。其它字段接受对象或 JSON 字符串，更新会刷新 updated_at。
     """
+    if status == "reviewed":
+        item = store.get_item(item_id)
+        if item is None:
+            raise ValueError("not_found")
+        merged = review if review is not None else item.get("review")
+        if isinstance(merged, str):
+            try:
+                merged = json.loads(merged)
+            except ValueError:
+                merged = None
+        if not isinstance(merged, dict) or merged.get("passed") is not True:
+            return {
+                "ok": False,
+                "error": "review_required",
+                "message": "推进到 reviewed 前必须已通过审片闸（review.passed=true）；请先调 review_submit",
+            }
     return store.update_item(
         item_id, status=status, title=title, campaign=campaign,
         source_evidence=source_evidence, script=script, storyboard=storyboard,
@@ -433,3 +449,13 @@ def engagement_record(thread_id: str, outcome: str, note: Optional[str] = None) 
         return {"ok": True, "thread_id": thread_id, "status": outcome}
     finally:
         conn.close()
+
+
+# ─── M7 add-video-review-gate：审片结论提交（1 工具） ────────────────────────
+
+
+def review_submit(content_item_id: str, passed: bool, issues=None, checks=None,
+                       reviewer: str = "agent", note: Optional[str] = None) -> dict:
+    """提交审片结论（四查白名单）；passed=true 推进 reviewed，passed=false 必须带 issues 且状态不变。"""
+    return review.review_submit(content_item_id, passed, issues=issues, checks=checks,
+                                reviewer=reviewer, note=note)

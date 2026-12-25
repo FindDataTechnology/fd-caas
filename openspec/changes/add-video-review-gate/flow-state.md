@@ -38,3 +38,18 @@ decision_program: >-
 - 5 张卡全部声明 harness: doubao-cdp（用户约束 2026-12-25：其他通道无额度）。
 - 状态：已立 change、未派发（本机泵 disabled + 用户 2026-12-25 晚「不用实测，继续迭代」）。
 - 非目标（留后续）：审片内容的自动判定器、审片 UI/队列工具、fleet cadence、真实分发（publish_* 既有面不动）。
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`；M7 落在这里，不另开 worktree）。
+- 状态：**实现已落盘、待审/待合入**（用户「全部做」→ 本 worktree 直接实现 1.1–1.3；未启用 Tide 泵）。
+- 落盘：`content_loop/review.py`（`REVIEW_CHECKS` 四查白名单 / `REVIEWED_OR_LATER` / `REVIEW_VERSION` /
+  `REVIEWABLE_STATUSES`；`review_submit` 七步校验 → review JSON → passed 推 reviewed / fail 带 issues 留 produced；
+  `distribution_gate_error(slug)` 文案含当前状态与「需先过审片闸」）；
+  `tools/content_loop.py` 新增 `review_submit` 薄封装 + `content_item_update` 的 reviewed 前置闸
+  （`review_required`，不写库）；`tools/publish.py::publish_record` 在 `get_asset_by_slug` 之后、
+  `insert_distribution` 之前调 `distribution_gate_error(slug)` → `raise ValueError(msg)`（旧资产无 content_item 不受闸）；
+  `main.py` + `tool-surface.json` 登记 `review_submit`（stdio 45 / hosted 23）；
+  `tests/test_content_loop_review.py`、`tests/test_content_loop_review_gate.py`、
+  `scripts/story_probe_review_gate.py`。
+- 判据实跑：见 tasks.md 实现备注（新测试 17 passed；2 个 PROBE OK；selfcheck OK；openspec strict valid）。

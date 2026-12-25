@@ -165,6 +165,14 @@ def publish_record(slug: str, platform: str, status: str = "uploaded",
     if not asset:
         raise ValueError(f"Asset not found: {slug}")
 
+    # M7 add-video-review-gate：同 slug content_item 未过审片闸（未进入 reviewed+）不得登记分发；
+    # 无 content_item 行的旧资产不受影响。校验在写副作用之前，被拒时 distribution/asset 均不变。
+    from ..content_loop.review import distribution_gate_error
+
+    gate_msg = distribution_gate_error(slug)
+    if gate_msg:
+        raise ValueError(gate_msg)
+
     from ..caas import ack_projection
 
     proj = ack_projection(ack_declared=ack_declared, ack_actual=ack_actual) if (ack_declared or ack_actual) else None

@@ -307,4 +307,5 @@ def test_four_tools_registered_on_surface():
         assert n in grp["tools"]
         assert n in surface["rules"]["internal_tools"]
     hosted = (MCP_DIR / "tests" / "test_hosted_surface.py").read_text(encoding="utf-8")
-    assert "test_stdio_surface_is_44_exact" in hosted
+    import re as _re
+    assert _re.search(r"def test_stdio_surface_is_\d+_exact", hosted)
