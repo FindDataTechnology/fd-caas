@@ -60,6 +60,7 @@ from .tools.citations import citation_record, citation_list, citation_gate, cita
 from .tools.content_loop import (
     content_item_create, content_item_get, content_item_list, content_item_update,
     engagement_collect, engagement_list, metrics_collect, metrics_query,
+    engagement_fetch, metrics_fetch,
 )
 
 mcp = FastMCP("VAAS")
@@ -77,6 +78,7 @@ HOSTED_EXCLUDED = {
     reference_clips_check,
     content_item_create, content_item_get, content_item_list, content_item_update,
     engagement_collect, engagement_list, metrics_collect, metrics_query,
+    engagement_fetch, metrics_fetch,
 }
 
 CANONICAL_TOOLS = [
@@ -96,6 +98,7 @@ CANONICAL_TOOLS = [
     # content loop: stdio-only local ledger + engagement/metrics collection
     content_item_create, content_item_get, content_item_list, content_item_update,
     engagement_collect, engagement_list, metrics_collect, metrics_query,
+    engagement_fetch, metrics_fetch,
 ]
 for fn in CANONICAL_TOOLS:
     if is_hosted() and fn in HOSTED_EXCLUDED:

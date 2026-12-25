@@ -1,13 +1,12 @@
-"""content_loop namespace: 视频内容闭环本地台账 8 工具（add-video-content-loop / M1）。
+"""content_loop namespace: 视频内容闭环本地台账工具（add-video-content-loop / M1 起）。
 
-本地 stdio 工具面专用（hosted 形态不注册，见 main.py HOSTED_EXCLUDED）：
-台账 content_item_* 四个 + 采集 engagement_* / metrics_* 四个。
-薄封装：入参校验后调 mcp_server.content_loop.{store,collect}。
+本地 stdio 工具面专用（hosted 形态不注册，见 main.py HOSTED_EXCLUDED）。
+薄封装：入参校验后调 mcp_server.content_loop.*（store / collect / reply / review / inbox / ...）。
 """
 
 from typing import Optional
 
-from ..content_loop import collect, store
+from ..content_loop import collect, fetchers, store
 
 
 def content_item_create(
@@ -133,3 +132,77 @@ def metrics_query(
         since=since, until=until, limit=limit,
     )
     return {"snapshots": snapshots, "count": len(snapshots)}
+
+# ─── M4 add-video-engagement-fetch：真实抓取入口（默认关，env 开关） ──────────
+
+
+def _resolve_post_url(item: dict, platform: str, url: Optional[str]) -> Optional[str]:
+    """显式 url 优先；否则取 item.distributions 中同平台且 url 非空的第一条。"""
+    if url:
+        return url
+    for d in item.get("distributions") or []:
+        if d.get("platform") == platform and d.get("url"):
+            return d["url"]
+    return None
+
+
+def engagement_fetch(
+    content_item_id: str,
+    platform: str,
+    url: Optional[str] = None,
+    limit: int = 20,
+) -> dict:
+    """抓平台评论并落库 comment_threads（fetch_comments → engagement_collect 同一落库路径）。
+
+    默认关闭：VAAS_PLATFORM_FETCH 不真值 → {ok:false, error:"fetch_disabled"}；
+    缺登录态 → login_required；未注册平台 → unknown_platform；无分发 url → missing_post_url。
+    """
+    item = store.get_item(content_item_id)
+    if item is None:
+        return {"ok": False, "error": "not_found", "content_item_id": content_item_id}
+    post_url = _resolve_post_url(item, platform, url)
+    if not post_url:
+        return {
+            "ok": False, "error": "missing_post_url", "platform": platform,
+            "message": "未给 url，且该 content_item 没有同平台且带 url 的分发记录",
+        }
+    fetched = fetchers.fetch_comments(platform, post_url, limit=limit)
+    if not fetched.get("ok"):
+        return fetched
+    collected = collect.collect_comments(item["id"], platform, fetched["raw"])
+    if not collected.get("ok"):
+        return collected
+    return {
+        "ok": True,
+        "platform": platform,
+        "url": post_url,
+        "seen": collected["seen"],
+        "inserted": collected["inserted"],
+        "updated": collected["updated"],
+    }
+
+
+def metrics_fetch(
+    content_item_id: str,
+    platform: str,
+    url: Optional[str] = None,
+) -> dict:
+    """抓平台指标并落库 metrics_snapshots（fetch_metrics → metrics_collect，source=fetch:<platform>）。"""
+    item = store.get_item(content_item_id)
+    if item is None:
+        return {"ok": False, "error": "not_found", "content_item_id": content_item_id}
+    post_url = _resolve_post_url(item, platform, url)
+    if not post_url:
+        return {
+            "ok": False, "error": "missing_post_url", "platform": platform,
+            "message": "未给 url，且该 content_item 没有同平台且带 url 的分发记录",
+        }
+    fetched = fetchers.fetch_metrics(platform, post_url)
+    if not fetched.get("ok"):
+        return fetched
+    collected = collect.collect_metrics(
+        item["id"], platform, fetched["raw"], source=f"fetch:{platform}",
+    )
+    if not collected.get("ok"):
+        return collected
+    return collected

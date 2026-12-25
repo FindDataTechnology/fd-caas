@@ -36,3 +36,15 @@ decision_program: >-
   **1.3 故事探针 `mcp-server/scripts/story_probe_engagement_fetch.py`（终端 implement 卡）** / 2.1 review / 3.1 verify。
 - 6 张卡（含 merge）全部声明 harness: doubao-cdp（用户约束 2026-12-25：其他通道无额度）。
 - 状态：已立 change、未派发（本机泵 disabled + 用户 2026-12-25 晚「不用实测，继续迭代」）。
+
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`；M4 落在这里，不另开 worktree）。
+- 状态：**实现已落盘、待审/待合入**（用户「全部做」→ 本 worktree 直接实现 1.1–1.3；未启用 Tide 泵）。
+- 落盘：`content_loop/fetchers.py`（env 开关 `VAAS_PLATFORM_FETCH`、cookie 目录 `VAAS_COOKIE_DIR`、
+  `FetchError`、可注入 transport、`fetch_comments`/`fetch_metrics`）；`tools/content_loop.py` +
+  `main.py` + `tool-surface.json` 登记 `engagement_fetch`/`metrics_fetch`（stdio 40 / hosted 23）；
+  `tests/test_content_loop_fetchers.py`、`tests/test_content_loop_fetch_tools.py`、
+  `scripts/story_probe_engagement_fetch.py`。
+- 判据实跑：见 tasks.md 实现备注（新测试 15 passed；3 个 PROBE OK；selfcheck OK）。

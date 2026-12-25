@@ -115,7 +115,7 @@ class TestRegistry:
 
 class TestToolSurface:
     def test_all_tools_registered(self):
-        """Canonical stdio surface: 23 hosted + 6 publish + 1 maintenance + 8 content-loop = 38, no aliases."""
+        """Canonical stdio surface: 23 hosted + 6 publish + 1 maintenance + 10 content-loop = 40, no aliases."""
         import importlib
         main_mod = importlib.import_module("mcp_server.main")
 
@@ -135,6 +135,8 @@ class TestToolSurface:
             "content_item_create", "content_item_get", "content_item_list",
             "content_item_update", "engagement_collect", "engagement_list",
             "metrics_collect", "metrics_query",
+            "engagement_fetch",
+            "metrics_fetch",
         ]
         for expected in canonical:
             assert expected in tools, f"missing tool {expected}"
@@ -142,7 +144,7 @@ class TestToolSurface:
         for pub in ["publish_video", "publish_article", "publish_validate_ready",
                     "publish_get_config", "publish_simulate", "publish_record"]:
             assert pub in tools, f"missing tool {pub}"
-        assert len(tools) == 38, tools
+        assert len(tools) == 40, tools
         # retired tools + legacy aliases are gone
         for gone in ["orchestrate_brainstorm", "orchestrate_voiceover",
                      "generate_cover", "generate_video",
