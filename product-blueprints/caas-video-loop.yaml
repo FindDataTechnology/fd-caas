@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 6
+version: 7
 updated: 2026-12-25
 domain: caas-video-loop
 
@@ -351,6 +351,34 @@ user_stories:
         when: 读 board 与 KPI slots
         then: 当日 8 个 KPI slot 有真实计数（无数据时显示「无数据」而不是 0）
 
+  - id: us-cvl-operator-inbox
+    title: 闸口待办：一张只读清单列出今天等我拍板的事
+    as_a: r-operator
+    i_want: >-
+      一个只读工具把四个闸口待办分组列出来：待审片（produced）、审过待确认发布（reviewed）、
+      待审回复草稿（pending_review）、已升级给人的高意向（escalated），带计数与每条的关键字段
+    so_that: 每天打开一张清单就知道该在哪点头，不用在两个列表里翻、也不会漏掉一条
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-inbox-1
+        given: >-
+          台账里有 produced / reviewed / published 各 1 条 content_item；1 条 pending_review 线程
+          （带 1 条未发送的 out 草稿）、1 条 escalated 线程、1 条 replied 线程
+        when: 调 inbox_list
+        then: >-
+          review 只有 produced 那条、confirm 只有 reviewed 那条、reply 只有 pending_review 线程
+          （带 draft_text 与 message_id）、escalated 只有 escalated 线程；published 与 replied 不出现；
+          四个 counts 与各组条数一致
+      - id: acc-cvl-inbox-2
+        given: 空台账（没有任何 content_item 与评论线程）
+        when: 调 inbox_list
+        then: >-
+          ok=true，四个分组均为空数组、counts 全 0，不抛错；且该调用只读：调用前后各表行数不变
+    links:
+      changes: [add-video-operator-inbox]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -390,3 +418,9 @@ history:
       review{passed,issues,checks(版权/字幕/事实断言/平台合规),reviewer}——passed=true 推进 reviewed、
       passed=false 保持 produced 并记 issues；content_item_update 推进 reviewed 需 review.passed=true；
       publish_record 对同 slug 的 content_item 校验状态 ≥ reviewed，否则拒并提示「需先过审片闸」）。
+  - version: 7
+    date: 2026-12-25
+    note: >-
+      新增 ready 故事 us-cvl-operator-inbox（闸口待办读面：inbox_list 只读聚合）并挂 change
+      add-video-operator-inbox（M8：review=produced / confirm=reviewed / reply=pending_review 带未发草稿 /
+      escalated=escalated 四组 + 全量 counts + limit；空台账全 0 不抛错；不写任何表）。
