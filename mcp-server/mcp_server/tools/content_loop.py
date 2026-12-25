@@ -10,7 +10,7 @@ from typing import Optional
 
 from ..db import database
 
-from ..content_loop import collect, fetchers, inbox, reply, review, store
+from ..content_loop import collect, fetchers, inbox, replay, reply, review, store
 from ..content_loop.fetchers import FetchError
 from ..content_loop.reply import ReplyError
 
@@ -478,3 +478,20 @@ def inbox_list(limit: int = 20) -> dict:
         "limit": limit,
         **data,
     }
+
+
+# ─── M9 add-video-loop-replay：闭环回放时间线（1 工具） ──────────────────────
+
+
+def content_item_timeline(item_id_or_slug: str, limit: int = 100) -> dict:
+    """只读回放：七类事件（created/review/distribution/comment/reply/metrics/note）按真实时刻升序；
+    counts 为全量，limit（1..500）只截断 events 并带 truncated；不写任何表。"""
+    try:
+        data = replay.build_timeline(item_id_or_slug, limit)
+    except LookupError:
+        return {"ok": False, "error": "not_found", "item_id_or_slug": item_id_or_slug}
+    except ValueError as exc:
+        if str(exc) == "invalid_limit":
+            return {"ok": False, "error": "invalid_limit", "allowed": "1..500"}
+        raise
+    return {"ok": True, **data}

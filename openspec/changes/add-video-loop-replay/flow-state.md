@@ -37,3 +37,15 @@ decision_program: >-
 - 状态：已立 change、未派发（本机泵 disabled + 用户 2026-12-25 晚「不用实测，继续迭代」）。
 - 非目标（留后续）：事件表 / 写路径回填、direction='in' 消息与 reply_log 审计行入回放、跨 item 看板、
   fleet cadence、真实分发/抓取。
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`；M9 落在这里，不另开 worktree）。
+- 状态：**实现已落盘、待审/待合入**（用户「全部做」→ 本 worktree 直接实现 1.1–1.3；未启用 Tide 泵）。
+- 落盘：`content_loop/replay.py` 复用 M12 既有实现（只读七类事件投影 + epoch 归一化排序 + 全量 counts +
+  limit 截断带 truncated）；`tools/content_loop.py` 新增 `content_item_timeline(item_id_or_slug, limit=100)`
+  （`LookupError` → not_found；`invalid_limit` → `{ok:false, error, allowed:"1..500"}`；成功 `{ok:true, **data}`）；
+  `main.py` + `tool-surface.json` 登记 `content_item_timeline`（stdio 47 / hosted 23）；
+  `tests/test_content_loop_replay.py`、`tests/test_content_loop_replay_tool.py`、
+  `scripts/story_probe_loop_replay.py`。
+- 判据实跑：见 tasks.md 实现备注（新测试 16 passed；2 个 PROBE OK；selfcheck OK；openspec strict valid）。
