@@ -3,8 +3,8 @@
 - 策略文件：显式 path → 环境变量 VAAS_REPLY_POLICY → 仓根 scripts/policy/reply-policy.json → 默认值。
 - 双闸默认关：always_review=true（总闸）且 auto_ok_categories=[]（白名单）；
   auto_ok 只在 always_review=false 且 category ∈ auto_ok_categories 时成立；never_reply 优先级最高。
-- 发送走可注入 transport（get_transport / set_transport）；默认 transport 只做到登录态门 +
-  明说 reply_transport_unavailable（真实平台 DOM 发送属后续适配器）。
+- 发送走可注入 transport（get_transport / set_transport）；默认 transport 走 reply_send 真实平台
+  DOM 发送（小红书 / 抖音，add-video-reply-send），先过 fd-vaas-login 登录态门。
 - 每个决策点写 reply_log 一行（限流拒绝也留行）；限流按 action='sent' 的 1 小时滑窗计数。
 """
 
@@ -153,15 +153,15 @@ def in_quiet_hours(policy: dict, dt: datetime) -> bool:
 
 
 def _default_transport(platform, post_url, platform_comment_id, text, *, timeout=30) -> dict:
-    """v0 默认 transport：先过登录态门，再明说未接真实发送（注入 set_transport 才可发）。"""
-    from .fetchers import FetchError, load_account
+    """默认 transport：走 reply_send.send_reply 真实平台 DOM 发送（登录态门在其中先过）。"""
+    from . import reply_send
 
-    account = load_account(platform)  # 缺登录态 → FetchError("login_required")
-    raise ReplyError(
-        "reply_transport_unavailable",
-        "v0 未接入真实平台发送（fd-vaas-engage 适配器后续接入）；请用 set_transport 注入",
-        {"platform": platform, "account_file": account.get("account_file")},
-    )
+    try:
+        return reply_send.send_reply(
+            platform, post_url, platform_comment_id, text, timeout=timeout
+        )
+    except reply_send.ReplySendError as exc:
+        raise ReplyError(exc.code, exc.message, exc.details) from exc
 
 
 _transport = _default_transport

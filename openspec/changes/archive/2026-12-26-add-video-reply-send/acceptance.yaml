@@ -1,0 +1,17 @@
+# add-video-reply-send 的故事场景证据声明（openspec: story-evidence-binding）。
+#
+# 覆盖 caas-video-loop v12 的 ready 故事 us-cvl-reply-send 的全部 2 个场景（全场景覆盖律）：
+# acc-cvl-reply-send-1 / acc-cvl-reply-send-2 均由本 change 的探针
+# mcp-server/scripts/story_probe_reply_send.py 承接：临时 VAAS_DB_PATH + VAAS_REPLY_POLICY +
+# VAAS_COOKIE_DIR(fixture) → collect / classify / draft → 不注入 transport（走真实默认 transport
+# → reply_send.send_reply → 注入 fake driver，不发网络）→ 断言发送回写、线程状态、reply_log 审计；
+# 另一场景断言 comment_not_found 失败面与空 cookie 的 login_required 门。
+scenarios:
+  - story: us-cvl-reply-send
+    scenario: acc-cvl-reply-send-1
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_reply_send.py acc-cvl-reply-send-1
+  - story: us-cvl-reply-send
+    scenario: acc-cvl-reply-send-2
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_reply_send.py acc-cvl-reply-send-2

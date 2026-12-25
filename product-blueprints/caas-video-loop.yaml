@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 11
+version: 12
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -304,6 +304,33 @@ user_stories:
         then: 被限流拒绝（reason=rate_limit），不发请求且留审计行
     links:
       changes: [add-video-reply-gate]
+      repos: [fd-caas]
+
+  - id: us-cvl-reply-send
+    title: 评论回复真发出去：审批过的草稿经真实平台 DOM 发送并拿回执
+    as_a: r-operator
+    i_want: >-
+      审批通过的回复草稿由默认 transport 真的发到小红书 / 抖音对应评论下：
+      用 fd-vaas-login 登录态打开作品页，按评论 id 找到那条评论，点回复、填正文、点发送，
+      拿回平台回复 id
+    so_that: 回复闸不再是「只审不发」的空转，评论互动闭环能真的跑起来
+    status: ready
+    roles: [r-operator, r-lead]
+    acceptance:
+      - id: acc-cvl-reply-send-1
+        given: 一条已发布 content_item（分发里有作品 url）的 pending_review 评论草稿已审批，cookie 目录有该平台 account.json，注入假 driver 返回 platform_reply_id
+        when: 不注入 transport，直接调 engagement_reply
+        then: >-
+          默认 transport 走 reply_send.send_reply（不再报 reply_transport_unavailable）→ 草稿 sent_at 非空、
+          线程 replied、reply_log 有 sent；driver 收到平台 / 作品 url / 评论 id / 正文 / cookies
+      - id: acc-cvl-reply-send-2
+        given: 同类已审批草稿，但 driver 报 comment_not_found，或 cookie 目录为空
+        when: 调 engagement_reply
+        then: >-
+          comment_not_found → ok=false、error=comment_not_found、reply_log 有 failed、线程仍 pending_review、
+          草稿 sent_at 仍 NULL；空 cookie 目录 → login_required 并留审计、不调 driver
+    links:
+      changes: [add-video-reply-send]
       repos: [fd-caas]
 
   - id: us-cvl-edit-edl
@@ -628,3 +655,11 @@ history:
       分发 / 评论 / 指标互动率 / lessons / 时间线）+ 单页 HTML 窗口 + 只读 HTTP 服务
       content_loop/console_server.py（/api/content/board|item|weekly|inbox + /media 静态托管，越界 403）+
       复用 M8 build_inbox / M9 build_timeline / M11 weekly_review 口径；不新增 MCP 工具、不改 schema）。
+  - version: 12
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-reply-send（评论回复真实发送）并挂 change add-video-reply-send：
+      reply-gate 默认 transport 从 reply_transport_unavailable 换成 content_loop/reply_send.py 真实
+      平台 DOM 发送（小红书 / 抖音：fd-vaas-login cookies → headless 浏览器打开作品页 → 截评论接口
+      按 platform_comment_id 定位评论 → 点回复 → 填正文 → 点发送 → 拿 platform_reply_id；
+      driver 可注入，评论找不到 / 平台失败 / 缺登录态均结构化报错并留审计；不新增 MCP 工具、不改 schema）。

@@ -302,7 +302,8 @@ def engagement_reply(
 ) -> dict:
     """审批并发送一条草稿回复：never_reply 最高优先 → 审批闸 → 静音时段 → 限流 → transport → 审计。
 
-    每步失败都写 reply_log 并返回 {ok:false, error,...}（不抛异常）。默认 transport 不发真实请求。
+    每步失败都写 reply_log 并返回 {ok:false, error,...}（不抛异常）。默认 transport 走
+    reply_send 真实平台 DOM 发送（小红书 / 抖音，需 fd-vaas-login cookies；缺登录态 → login_required）。
     """
     try:
         policy = reply.load_policy()

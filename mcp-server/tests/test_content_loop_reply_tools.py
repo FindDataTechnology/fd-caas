@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_server.content_loop import reply, store
+from mcp_server.content_loop import reply, reply_send, store
 from mcp_server.db import database
 from mcp_server.tools import content_loop as tools
 
@@ -269,6 +269,86 @@ def test_reply_default_transport_login_required(env, monkeypatch, tmp_path):
     assert out["ok"] is False and out["error"] == "login_required"
     assert out["platform"] == "xiaohongshu" and "account_file" in out
     assert _rows(env["db"], "SELECT * FROM reply_log WHERE action='login_required'")
+
+
+def test_reply_default_transport_goes_through_reply_send(env, monkeypatch, tmp_path):
+    """add-video-reply-send：默认 transport 不再 reply_transport_unavailable，走 reply_send 真实发送。"""
+    reply.set_transport(None)
+    cookies = tmp_path / "cookies"
+    (cookies / "xiaohongshu_uploader").mkdir(parents=True)
+    (cookies / "xiaohongshu_uploader" / "account.json").write_text(
+        json.dumps({"cookies": [{"name": "web_session", "value": "v1",
+                                 "domain": ".xiaohongshu.com", "path": "/"}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("VAAS_COOKIE_DIR", str(cookies))
+    driver_calls = []
+
+    def fake_driver(platform, post_url, platform_comment_id, text, *, cookies, timeout=30):
+        driver_calls.append({"platform": platform, "post_url": post_url,
+                             "platform_comment_id": platform_comment_id, "text": text,
+                             "cookies": cookies, "timeout": timeout})
+        return {"platform_reply_id": "pr-default", "via": "fake-driver"}
+
+    reply_send.set_driver(fake_driver)
+    try:
+        draft = tools.engagement_draft(env["t1"], "已经私信你啦")
+        out = tools.engagement_reply(env["t1"], message_id=draft["message_id"],
+                                     approved_by="op")
+        assert out["ok"] is True and out["sent"] is True
+        assert out["platform_reply_id"] == "pr-default"
+        assert out["thread_status"] == "replied"
+        assert driver_calls == [{
+            "platform": "xiaohongshu",
+            "post_url": "https://www.xiaohongshu.com/explore/reply-1",
+            "platform_comment_id": "c1",
+            "text": "已经私信你啦",
+            "cookies": [{"name": "web_session", "value": "v1",
+                         "domain": ".xiaohongshu.com", "path": "/"}],
+            "timeout": 30,
+        }]
+        msg = _rows(env["db"], "SELECT sent_at, approved_by FROM comment_messages WHERE id=?",
+                    (draft["message_id"],))[0]
+        assert msg["sent_at"] and msg["approved_by"] == "op"
+        thread = _rows(env["db"], "SELECT status FROM comment_threads WHERE id=?", (env["t1"],))[0]
+        assert thread["status"] == "replied"
+        assert _rows(env["db"], "SELECT * FROM reply_log WHERE action='sent'")
+        assert not _rows(env["db"],
+                         "SELECT * FROM reply_log WHERE detail LIKE '%reply_transport_unavailable%'")
+    finally:
+        reply_send.set_driver(None)
+
+
+def test_reply_default_transport_reply_send_error_is_structured(env, monkeypatch, tmp_path):
+    """driver 报 comment_not_found → 结构化失败 + failed 审计 + 线程/草稿不动。"""
+    from mcp_server.content_loop.reply_send import ReplySendError
+
+    reply.set_transport(None)
+    cookies = tmp_path / "cookies"
+    (cookies / "xiaohongshu_uploader").mkdir(parents=True)
+    (cookies / "xiaohongshu_uploader" / "account.json").write_text(
+        json.dumps({"cookies": [{"name": "web_session", "value": "v1"}]}), encoding="utf-8",
+    )
+    monkeypatch.setenv("VAAS_COOKIE_DIR", str(cookies))
+
+    def not_found(platform, post_url, platform_comment_id, text, *, cookies, timeout=30):
+        raise ReplySendError("comment_not_found", "页面里找不到目标评论")
+
+    reply_send.set_driver(not_found)
+    try:
+        draft = tools.engagement_draft(env["t1"], "回复正文")
+        out = tools.engagement_reply(env["t1"], message_id=draft["message_id"],
+                                     approved_by="op")
+        assert out["ok"] is False and out["error"] == "comment_not_found"
+        msg = _rows(env["db"], "SELECT sent_at FROM comment_messages WHERE id=?",
+                    (draft["message_id"],))[0]
+        assert msg["sent_at"] is None
+        thread = _rows(env["db"], "SELECT status FROM comment_threads WHERE id=?", (env["t1"],))[0]
+        assert thread["status"] == "pending_review"
+        failed = _rows(env["db"], "SELECT * FROM reply_log WHERE action='failed'")
+        assert failed and "comment_not_found" in failed[-1]["detail"]
+    finally:
+        reply_send.set_driver(None)
 
 
 # ─── record ───────────────────────────────────────────────────────────────────
