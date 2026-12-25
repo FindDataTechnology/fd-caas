@@ -35,6 +35,9 @@ from mcp_server.tools import content_loop as tools  # noqa: E402
 
 FIXTURES = MCP_DIR / "tests" / "fixtures"
 
+ALL_TRUE = {"copyright": True, "captions": True, "claims": True, "platform_policy": True}
+
+
 SCENARIOS = (
     "acc-cvl-ledger-1",
     "acc-cvl-ledger-2",
@@ -151,7 +154,12 @@ def probe_ledger_1(tmp):
           f"created_at / updated_at 应非空: {row}")
 
     for target in state.CONTENT_STATUSES[1:]:
-        tools.content_item_update(item_id, status=target)
+        if target == "reviewed":
+            # M7 审片闸：进入 reviewed 必须先过 review_submit(passed=True)
+            rv = tools.review_submit(item_id, True, checks=dict(ALL_TRUE), reviewer="probe")
+            check(rv.get("ok") is True, f"review_submit 失败: {rv}")
+        else:
+            tools.content_item_update(item_id, status=target)
         got = tools.content_item_get(item_id)
         check(got["status"] == target,
               f"推进到 {target} 后 content_item_get().status 应为 {target}，实际 {got['status']!r}")
@@ -354,7 +362,11 @@ def probe_metrics_1(tmp):
     """acc-cvl-metrics-1：已发布 content_item + 小红书 payload → 快照落库，payload.metrics 五键 int，可查回。"""
     db = _fresh(tmp)
     item = tools.content_item_create(title="probe-metrics")
-    for target in ("scripted", "produced", "reviewed", "confirmed", "publishing", "published"):
+    for target in ("scripted", "produced"):
+        tools.content_item_update(item["id"], status=target)
+    rv = tools.review_submit(item["id"], True, checks=dict(ALL_TRUE), reviewer="probe")
+    check(rv.get("ok") is True, f"review_submit 失败: {rv}")
+    for target in ("confirmed", "publishing", "published"):
         tools.content_item_update(item["id"], status=target)
     check(tools.content_item_get(item["id"])["status"] == "published",
           "前置：item 应已推进到 published")

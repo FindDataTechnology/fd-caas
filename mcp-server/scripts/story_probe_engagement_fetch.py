@@ -32,6 +32,9 @@ SCENARIOS = ("acc-cvl-engagement-4", "acc-cvl-engagement-5", "acc-cvl-metrics-4"
 
 XHS_URL = "https://www.xiaohongshu.com/explore/probe-001"
 
+ALL_TRUE = {"copyright": True, "captions": True, "claims": True, "platform_policy": True}
+
+
 COMMENTS_RAW = {
     "data": {
         "comments": [
@@ -96,7 +99,12 @@ def _rows(db, sql, args=()):
 def _make_published_item(db, slug="probe-fetch"):
     created = tools.content_item_create(title="探针内容", slug=slug)
     item_id = created["id"]
-    for target in ("scripted", "produced", "reviewed", "confirmed", "publishing", "published"):
+    for target in ("scripted", "produced"):
+        tools.content_item_update(item_id, status=target)
+    # M7 审片闸：进入 reviewed 必须先过 review_submit(passed=True)
+    rv = tools.review_submit(item_id, True, checks=dict(ALL_TRUE), reviewer="probe")
+    check(rv.get("ok") is True, f"review_submit 失败: {rv}")
+    for target in ("confirmed", "publishing", "published"):
         tools.content_item_update(item_id, status=target)
     conn = sqlite3.connect(str(db))
     try:
