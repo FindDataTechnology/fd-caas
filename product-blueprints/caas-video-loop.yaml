@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 5
+version: 6
 updated: 2026-12-25
 domain: caas-video-loop
 
@@ -269,7 +269,7 @@ user_stories:
       成片在审片闸被检查（素材版权 / 字幕 / 事实断言 / 平台合规）并落结论到
       content_item.review，只有通过（passed）的内容才允许进入分发
     so_that: 不会把有问题的片子发出去
-    status: draft
+    status: ready
     roles: [r-operator, r-video-fleet]
     acceptance:
       - id: acc-cvl-review-1
@@ -280,6 +280,9 @@ user_stories:
         given: 一条 content_item 的 status 不是 reviewed 或之后
         when: 尝试登记其分发（publish_record 或分发登记工具）
         then: 被拒绝，错误信息包含当前状态与「需先过审片闸」
+    links:
+      changes: [add-video-review-gate]
+      repos: [fd-caas]
 
   - id: us-cvl-reply-policy
     title: 评论回复：先审后发，白名单类别才允许自动
@@ -380,3 +383,10 @@ history:
       策略 + engagement_classify 归类 → engagement_draft 先审后发进审核队列（never_reply / pending_review）→
       engagement_reply 审批 → 静音时段 → 限流（per_hour）→ 可注入 transport → reply_log 全量审计；
       engagement_record 记录已回/忽略/升级）。
+  - version: 6
+    date: 2026-12-25
+    note: >-
+      us-cvl-review-gate 由 draft 升 ready 并挂 change add-video-review-gate（M7 审片闸：review_submit 写
+      review{passed,issues,checks(版权/字幕/事实断言/平台合规),reviewer}——passed=true 推进 reviewed、
+      passed=false 保持 produced 并记 issues；content_item_update 推进 reviewed 需 review.passed=true；
+      publish_record 对同 slug 的 content_item 校验状态 ≥ reviewed，否则拒并提示「需先过审片闸」）。
