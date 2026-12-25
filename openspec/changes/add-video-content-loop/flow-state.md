@@ -28,5 +28,15 @@ decision_program: >-
 - worktree: /Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-wt（branch drive/add-video-content-loop）
 - 蓝图: product-blueprints/caas-video-loop.yaml（v1，2026-12-25，8 stories；机检：
   `node <paas>/scripts/check-product-blueprint.mjs --root <this worktree> --strict product-blueprints/caas-video-loop.yaml` → OK）
-- 覆盖故事: us-cvl-content-item-ledger / us-cvl-engagement-collect / us-cvl-metrics-snapshot
+- 覆盖故事: us-cvl-content-item-ledger / us-cvl-engagement-collect / us-cvl-metrics-snapshot（9 场景见 acceptance.yaml）
 - 流程模板: 默认 tide-full（implement→review→verify→merge→closeout）
+- 卡表（tasks.yaml，8 卡 + merge 占位）：1.1 表 / 1.2 state+store / 1.3 adapters+fixtures / 1.4 collect /
+  1.5 工具面+登记 / **1.6 故事探针 `mcp-server/scripts/story_probe_content_loop.py`（终端 implement 卡，
+  承接 acceptance.yaml 9 条故事场景证据）** / 2.1 review / 3.1 verify / merge。
+- 派发前检查（2026-12-25）：
+  - `openspec validate add-video-content-loop --strict` → valid；
+  - `tide dispatch --changes add-video-content-loop --repo <wt> --cwd <wt> --fleet lane-video-loop --dry-run`
+    → 0 warn，9 卡（6 implement / 1 review / 1 verify / merge 占位），base=a3a4dab；
+  - fd-caas 已加 `github` remote（同 origin URL，`git@github.com:FindDataTechnology/fd-caas.git`），
+    让 verifier 的 CI 判据能取到公开仓 slug；
+  - launchd `cloud.finddata.tide-dispatch` 仍为 disabled（无泵进程）→ 尚未真派（wave 需泵消费）。
