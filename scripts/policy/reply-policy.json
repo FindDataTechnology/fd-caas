@@ -1,0 +1,8 @@
+{
+  "always_review": true,
+  "auto_ok_categories": [],
+  "never_reply_categories": ["spam", "negative"],
+  "lead_categories": ["intent", "consult"],
+  "rate_limit": {"per_hour": 10},
+  "quiet_hours": null
+}

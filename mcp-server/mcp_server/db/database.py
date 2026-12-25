@@ -344,6 +344,23 @@ def init_schema(db_path: Optional[Path] = None) -> None:
         )
     """)
 
+    # ─── 回复闸审计（openspec: add-video-reply-gate / M6）──────────────────
+    # 每个决策点写一行（drafted|blocked_review|never_reply|rate_limited|quiet_hours|
+    # sent|failed|missing_post_url|login_required|record）；限流按 action='sent' 滑窗计数。
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS reply_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            thread_id TEXT,
+            content_item_id TEXT,
+            platform TEXT,
+            action TEXT NOT NULL,
+            detail JSON,
+            created_at TEXT NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reply_log_time ON reply_log(created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reply_log_thread ON reply_log(thread_id)")
+
     conn.commit()
     conn.close()
 

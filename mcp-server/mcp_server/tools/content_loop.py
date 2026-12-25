@@ -4,9 +4,15 @@
 薄封装：入参校验后调 mcp_server.content_loop.*（store / collect / reply / review / inbox / ...）。
 """
 
+import json
+from datetime import datetime, timezone
 from typing import Optional
 
-from ..content_loop import collect, fetchers, store
+from ..db import database
+
+from ..content_loop import collect, fetchers, reply, store
+from ..content_loop.fetchers import FetchError
+from ..content_loop.reply import ReplyError
 
 
 def content_item_create(
@@ -206,3 +212,224 @@ def metrics_fetch(
     if not collected.get("ok"):
         return collected
     return collected
+
+
+# ─── M6 add-video-reply-gate：分类 / 草稿 / 审批发送 / 结果记录（4 工具） ─────
+
+
+def _reply_error(err: ReplyError) -> dict:
+    return {"ok": False, "error": err.code, "message": err.message}
+
+
+def engagement_classify(thread_id: str, category: str, sentiment: Optional[str] = None) -> dict:
+    """给评论线程打类别（consult/intent/correction/negative/spam/other）与可选情绪；幂等写回 comment_threads。"""
+    if category not in reply.CATEGORIES:
+        return {"ok": False, "error": "invalid_category", "allowed": list(reply.CATEGORIES)}
+    conn = database.get_connection()
+    try:
+        thread = reply.get_thread(conn, thread_id)
+        if thread is None:
+            return {"ok": False, "error": "not_found", "thread_id": thread_id}
+        conn.execute(
+            "UPDATE comment_threads SET category = ?, sentiment = COALESCE(?, sentiment) WHERE id = ?",
+            (category, sentiment, thread_id),
+        )
+        row = conn.execute(
+            "SELECT category, sentiment FROM comment_threads WHERE id = ?", (thread_id,)
+        ).fetchone()
+        return {"ok": True, "thread_id": thread_id, "category": row["category"],
+                "sentiment": row["sentiment"]}
+    finally:
+        conn.close()
+
+
+def engagement_draft(thread_id: str, text: str, drafted_by: str = "agent") -> dict:
+    """给评论线程写一条草稿（out 消息，未发送），按策略置 pending_review 或 never_reply；不发送。"""
+    try:
+        policy = reply.load_policy()
+    except ReplyError as exc:
+        return _reply_error(exc)
+    conn = database.get_connection()
+    try:
+        thread = reply.get_thread(conn, thread_id)
+        if thread is None:
+            return {"ok": False, "error": "not_found", "thread_id": thread_id}
+        if not str(text or "").strip():
+            return {"ok": False, "error": "empty_text"}
+        action = reply.category_action(policy, thread.get("category"))
+        if action == "never_reply":
+            reply.mark_thread_status(conn, thread_id, reply.STATUS_NEVER_REPLY)
+            reply.write_audit(conn, thread=thread, action="never_reply",
+                              detail={"category": thread.get("category"), "source": "draft"})
+            return {"ok": True, "action": "never_reply", "thread_id": thread_id,
+                    "status": reply.STATUS_NEVER_REPLY, "message_id": None}
+        msg_id = reply.insert_out_message(conn, thread_id, text, drafted_by)
+        reply.mark_thread_status(conn, thread_id, reply.STATUS_PENDING_REVIEW)
+        lead = thread.get("category") in (policy.get("lead_categories") or [])
+        reply.write_audit(conn, thread=thread, action="drafted", detail={
+            "message_id": msg_id, "category": thread.get("category"), "lead": bool(lead),
+        })
+        return {"ok": True, "action": "queued_for_review", "thread_id": thread_id,
+                "message_id": msg_id, "status": reply.STATUS_PENDING_REVIEW,
+                "lead": bool(lead), "category": thread.get("category")}
+    finally:
+        conn.close()
+
+
+def engagement_reply(
+    thread_id: str,
+    message_id: Optional[int] = None,
+    approved_by: Optional[str] = None,
+    url: Optional[str] = None,
+    now: Optional[str] = None,
+) -> dict:
+    """审批并发送一条草稿回复：never_reply 最高优先 → 审批闸 → 静音时段 → 限流 → transport → 审计。
+
+    每步失败都写 reply_log 并返回 {ok:false, error,...}（不抛异常）。默认 transport 不发真实请求。
+    """
+    try:
+        policy = reply.load_policy()
+        ts = reply.parse_now(now)
+    except ReplyError as exc:
+        return _reply_error(exc)
+
+    conn = database.get_connection()
+    try:
+        thread = reply.get_thread(conn, thread_id)
+        if thread is None:
+            return {"ok": False, "error": "not_found", "thread_id": thread_id}
+        category = thread.get("category")
+        action = reply.category_action(policy, category)
+
+        # 1) never_reply 最高优先
+        if action == "never_reply":
+            reply.write_audit(conn, thread=thread, action="never_reply",
+                              detail={"category": category, "source": "reply"}, ts=ts)
+            return {"ok": False, "error": "never_reply", "thread_id": thread_id,
+                    "category": category}
+
+        # 2) 找草稿
+        if message_id is not None:
+            draft = conn.execute(
+                "SELECT * FROM comment_messages WHERE id = ? AND thread_id = ?"
+                " AND direction = 'out' AND sent_at IS NULL",
+                (message_id, thread_id),
+            ).fetchone()
+        else:
+            draft = conn.execute(
+                "SELECT * FROM comment_messages WHERE thread_id = ? AND direction = 'out'"
+                " AND sent_at IS NULL ORDER BY id DESC LIMIT 1",
+                (thread_id,),
+            ).fetchone()
+        if draft is None:
+            return {"ok": False, "error": "no_draft", "thread_id": thread_id}
+        draft = dict(draft)
+
+        # 3) 审批闸
+        auto = action == "auto_ok"
+        approver = approved_by.strip() if isinstance(approved_by, str) else approved_by
+        if not auto and not approver:
+            reply.write_audit(conn, thread=thread, action="blocked_review", ts=ts, detail={
+                "reason": "needs_approval", "message_id": draft["id"], "category": category,
+            })
+            return {"ok": False, "error": "needs_approval", "thread_id": thread_id,
+                    "message_id": draft["id"], "status": thread.get("status"),
+                    "category": category}
+        if auto and not approver:
+            approver = "policy:auto"
+
+        # 4) 静音时段
+        try:
+            quiet = reply.in_quiet_hours(policy, ts)
+        except ReplyError as exc:
+            return _reply_error(exc)
+        if quiet:
+            reply.write_audit(conn, thread=thread, action="quiet_hours",
+                              detail={"message_id": draft["id"]}, ts=ts)
+            return {"ok": False, "error": "quiet_hours", "thread_id": thread_id}
+
+        # 5) 限流（只读计数；被拒 MUST NOT 调 transport、不改消息/线程）
+        per_hour = (policy.get("rate_limit") or {}).get("per_hour")
+        if isinstance(per_hour, int) and not isinstance(per_hour, bool) and per_hour > 0:
+            sent = reply.count_sent_last_hour(conn, ts)
+            if sent >= per_hour:
+                reply.write_audit(conn, thread=thread, action="rate_limited", ts=ts, detail={
+                    "reason": "rate_limit", "limit": per_hour, "sent_last_hour": sent,
+                })
+                return {"ok": False, "error": "rate_limit", "reason": "rate_limit",
+                        "limit": per_hour, "sent_last_hour": sent, "thread_id": thread_id}
+
+        # 6) 分发 url
+        post_url = reply._resolve_post_url(conn, thread, url)
+        if not post_url:
+            reply.write_audit(conn, thread=thread, action="missing_post_url",
+                              detail={"message_id": draft["id"]}, ts=ts)
+            return {"ok": False, "error": "missing_post_url", "thread_id": thread_id}
+
+        # 7) 发送
+        transport = reply.get_transport()
+        try:
+            result = transport(thread["platform"], post_url, thread["platform_comment_id"],
+                               draft["text"], timeout=30)
+        except FetchError as exc:
+            if exc.code == "login_required":
+                account_file = exc.details.get("account_file")
+                reply.write_audit(conn, thread=thread, action="login_required",
+                                  detail={"platform": thread["platform"],
+                                          "account_file": account_file}, ts=ts)
+                return {"ok": False, "error": "login_required",
+                        "platform": thread["platform"], "account_file": account_file}
+            reply.write_audit(conn, thread=thread, action="failed",
+                              detail={"error": exc.code, "message": exc.message}, ts=ts)
+            return {"ok": False, "error": exc.code, "message": exc.message}
+        except ReplyError as exc:
+            reply.write_audit(conn, thread=thread, action="failed",
+                              detail={"error": exc.code, "message": exc.message}, ts=ts)
+            return {"ok": False, "error": exc.code, "message": exc.message}
+        except Exception as exc:  # noqa: BLE001
+            reply.write_audit(conn, thread=thread, action="failed",
+                              detail={"error": type(exc).__name__, "message": str(exc)[:500]}, ts=ts)
+            return {"ok": False, "error": "reply_failed", "message": str(exc)[:500]}
+        if not isinstance(result, dict):
+            reply.write_audit(conn, thread=thread, action="failed",
+                              detail={"error": "reply_failed",
+                                      "message": f"transport 返回非 dict: {type(result).__name__}"}, ts=ts)
+            return {"ok": False, "error": "reply_failed",
+                    "message": f"transport 返回非 dict: {type(result).__name__}"}
+
+        platform_reply_id = result.get("platform_reply_id")
+        result_json = json.dumps(
+            {"status": "sent", "platform_reply_id": platform_reply_id, "raw": result},
+            ensure_ascii=False,
+        )
+        conn.execute(
+            "UPDATE comment_messages SET sent_at = ?, approved_by = ?, result = ? WHERE id = ?",
+            (reply.utc_iso(ts), approver, result_json, draft["id"]),
+        )
+        reply.mark_thread_status(conn, thread_id, "replied")
+        reply.write_audit(conn, thread=thread, action="sent", ts=ts,
+                          detail={"message_id": draft["id"], "platform_reply_id": platform_reply_id})
+        return {"ok": True, "sent": True, "thread_id": thread_id, "message_id": draft["id"],
+                "thread_status": "replied", "platform_reply_id": platform_reply_id,
+                "result": result}
+    finally:
+        conn.close()
+
+
+def engagement_record(thread_id: str, outcome: str, note: Optional[str] = None) -> dict:
+    """记录线程处置结果（replied / ignored / escalated）：更新线程状态、写审计、并入 content_item.engagement。"""
+    if outcome not in reply.OUTCOMES:
+        return {"ok": False, "error": "invalid_outcome", "allowed": list(reply.OUTCOMES)}
+    conn = database.get_connection()
+    try:
+        thread = reply.get_thread(conn, thread_id)
+        if thread is None:
+            return {"ok": False, "error": "not_found", "thread_id": thread_id}
+        ts = datetime.now(timezone.utc)
+        reply.mark_thread_status(conn, thread_id, outcome)
+        reply.write_audit(conn, thread=thread, action="record",
+                          detail={"outcome": outcome, "note": note}, ts=ts)
+        reply.merge_engagement_outcome(conn, thread.get("content_item_id"), outcome, note, ts)
+        return {"ok": True, "thread_id": thread_id, "status": outcome}
+    finally:
+        conn.close()

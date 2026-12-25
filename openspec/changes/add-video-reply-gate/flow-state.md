@@ -40,3 +40,17 @@ decision_program: >-
 - 非目标（留后续）：真实平台回复 DOM 适配器（fd-vaas-engage，P1-P2；v0 默认 transport 明说
   reply_transport_unavailable）、回复文案 LLM 生成、私信/弹幕、审片闸（us-cvl-review-gate）、
   fleet cadence（us-cvl-fleet-cadence）。
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`；M6 落在这里，不另开 worktree）。
+- 状态：**实现已落盘、待审/待合入**（用户「全部做」→ 本 worktree 直接实现 1.1–1.3；未启用 Tide 泵）。
+- 落盘：`content_loop/reply.py`（策略加载/合并、category_action 双闸、parse_now/utc_iso/in_quiet_hours、
+  可注入 transport + `_default_transport`（登录态门 → `reply_transport_unavailable`）、get_thread /
+  insert_out_message / mark_thread_status / write_audit / count_sent_last_hour / merge_engagement_outcome）；
+  `db/database.py` `init_schema` 追加 `reply_log` 表 + `idx_reply_log_time` / `idx_reply_log_thread`；
+  `scripts/policy/reply-policy.json`；`tools/content_loop.py` + `main.py` + `tool-surface.json` 登记
+  `engagement_classify` / `engagement_draft` / `engagement_reply` / `engagement_record`（stdio 44 / hosted 23）；
+  `tests/test_content_loop_reply.py`、`tests/test_content_loop_reply_tools.py`、
+  `scripts/story_probe_reply_gate.py`。
+- 判据实跑：见 tasks.md 实现备注（新测试 40 passed；2 个 PROBE OK；selfcheck OK；openspec strict valid）。
