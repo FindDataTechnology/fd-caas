@@ -1,0 +1,111 @@
+# 机器可读任务计划（派发器唯一读取的任务来源）；tasks.md 是人读投影。
+#
+# 判据约定：全部在卡片 runCwd（= 本 change 的 worktree 根）下执行。
+# Python 解释器用 worktree 内的 mcp-server/.venv（uv 建，.gitignore 已忽略；CI 走全量安装）。
+# 5 张卡全部声明 harness: doubao-cdp（用户约束 2026-12-25：其他通道无额度）。
+tasks:
+  - id: "1.1"
+    kind: implement
+    role: tide-implementer
+    change: add-video-fleet-cadence
+    harness: doubao-cdp
+    files:
+      - mcp-server/mcp_server/content_loop/cadence.py
+      - mcp-server/tests/test_content_loop_cadence.py
+    acceptance:
+      - id: cadence-core-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_cadence.py
+      - id: cadence-api-exported
+        kind: command-succeeds
+        command: bash -c 'f=mcp-server/mcp_server/content_loop/cadence.py; for n in "def validate_cadence_contract" "def build_cadence_board" "def normalize_day" "def cron_times" "KPI_SLOTS" "MEMBERS" "HANDOFF_EDGES" "GATE_ROLES" "FLEET_PACK_ID" "ROLES_PACK_ID" "MIN_CRON_GAP_MINUTES" "no_data" "无数据"; do grep -q "$n" "$f" || exit 1; done'
+    cls: codeable
+
+  - id: "1.2"
+    kind: implement
+    role: tide-implementer
+    change: add-video-fleet-cadence
+    harness: doubao-cdp
+    needs: ["1.1"]
+    files:
+      - mcp-server/mcp_server/tools/content_loop.py
+      - mcp-server/mcp_server/main.py
+      - mcp-server/tool-surface.json
+      - mcp-server/tests/test_hosted_surface.py
+      - mcp-server/tests/test_content_loop_cadence_tool.py
+    acceptance:
+      - id: cadence-tool-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_cadence_tool.py mcp-server/tests/test_content_loop_cadence.py mcp-server/tests/test_hosted_surface.py
+      - id: hosted-surface-selfcheck-ok
+        kind: command-succeeds
+        command: bash -c 'mcp-server/.venv/bin/python mcp-server/scripts/selfcheck_surface.py | grep -q "SELFCHECK OK"'
+      - id: cadence-tools-registered
+        kind: command-succeeds
+        command: bash -c 'for f in mcp-server/mcp_server/tools/content_loop.py mcp-server/mcp_server/main.py mcp-server/tool-surface.json; do grep -q "fleet_cadence_contract" "$f" || exit 1; grep -q "fleet_cadence_board" "$f" || exit 1; done; grep -q "invalid_day" mcp-server/mcp_server/tools/content_loop.py || exit 1'
+    cls: codeable
+
+  # 1.3 是终端 implement 卡：dispatcher 会把 acceptance.yaml 的 2 条故事场景证据挂在它 gate 上。
+  - id: "1.3"
+    kind: implement
+    role: tide-implementer
+    change: add-video-fleet-cadence
+    harness: doubao-cdp
+    needs: ["1.2"]
+    files:
+      - mcp-server/scripts/story_probe_fleet_cadence.py
+    acceptance:
+      - id: story-probe-all-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_fleet_cadence.py all
+      - id: story-probe-scenarios-present
+        kind: command-succeeds
+        command: bash -c 'grep -q "acc-cvl-fleet-1" mcp-server/scripts/story_probe_fleet_cadence.py && grep -q "acc-cvl-fleet-2" mcp-server/scripts/story_probe_fleet_cadence.py'
+    cls: codeable
+
+  - id: "2.1"
+    kind: review
+    role: tide-reviewer
+    change: add-video-fleet-cadence
+    harness: doubao-cdp
+    needs: ["1.1", "1.2", "1.3"]
+    files: []
+    acceptance:
+      - id: openspec-strict-zero
+        kind: command-succeeds
+        command: openspec validate add-video-fleet-cadence --strict
+      - id: new-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_cadence.py mcp-server/tests/test_content_loop_cadence_tool.py mcp-server/tests/test_hosted_surface.py
+      - id: spec-requirements-have-scenarios
+        kind: command-succeeds
+        command: bash -c 'for f in openspec/changes/add-video-fleet-cadence/specs/*/spec.md; do r=$(grep -c "^### Requirement:" "$f"); s=$(grep -c "^#### Scenario:" "$f"); [ "$r" -ge 1 ] || exit 1; [ "$s" -ge "$r" ] || exit 1; done'
+      - id: full-suite-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests
+      - id: story-probe-all-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_fleet_cadence.py all
+    cls: codeable
+
+  - id: "3.1"
+    kind: verify
+    role: tide-verifier
+    change: add-video-fleet-cadence
+    harness: doubao-cdp
+    needs: ["2.1"]
+    files: []
+    acceptance:
+      - id: openspec-strict-zero
+        kind: command-succeeds
+        command: openspec validate add-video-fleet-cadence --strict
+      - id: full-suite-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests
+      - id: hosted-surface-selfcheck-ok
+        kind: command-succeeds
+        command: bash -c 'mcp-server/.venv/bin/python mcp-server/scripts/selfcheck_surface.py | grep -q "SELFCHECK OK"'
+      - id: story-probe-all-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_fleet_cadence.py all
+    cls: codeable

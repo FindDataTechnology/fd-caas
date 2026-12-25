@@ -1,0 +1,19 @@
+# add-video-fleet-cadence 的故事场景证据声明（openspec: story-evidence-binding）。
+#
+# 覆盖 caas-video-loop v9 的 ready 故事 us-cvl-fleet-cadence 的全部 2 个场景（全场景覆盖律）：
+# acc-cvl-fleet-1 / acc-cvl-fleet-2 均由本 change 的探针
+# mcp-server/scripts/story_probe_fleet_cadence.py（卡 1.3）承接：
+# 临时 VAAS_DB_PATH → init_schema → fleet_cadence_contract() 断言 7 岗 / 6 handoff 边 /
+# gate_roles==["video-reviewer"] / 9 KPI slot / min_cron_gap_minutes==45>=30 / 上架 packId →
+# 空库 fleet_cadence_board("2026-12-26") 九槽全 no_data 且 display=="无数据"（不是 0）→
+# SQL 往 9 个槽源表各插命中 CST 2026-12-26 的行（另插前一天旧行不命中）→ fleet_cadence_board
+# 九槽 status=="ok" 且 value 依次 2/1/1/1/1/1/1/1/2 + counts ok=9/no_data=0 → exit 0/1。
+scenarios:
+  - story: us-cvl-fleet-cadence
+    scenario: acc-cvl-fleet-1
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_fleet_cadence.py acc-cvl-fleet-1
+  - story: us-cvl-fleet-cadence
+    scenario: acc-cvl-fleet-2
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_fleet_cadence.py acc-cvl-fleet-2

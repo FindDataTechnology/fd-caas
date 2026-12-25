@@ -32,8 +32,8 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 8
-updated: 2026-12-25
+version: 9
+updated: 2026-12-26
 domain: caas-video-loop
 
 vision: >-
@@ -337,19 +337,27 @@ user_stories:
       一支 7 岗（选题/编导/制作/审片/分发/互动/归因）的智能体团队按错峰的日节奏
       自动交接，每岗有 KPI slot、闸位权限与异常判据
     so_that: 人不需要盯每一步，只在闸口拍板
-    status: draft
+    status: ready
     roles: [r-operator, r-video-fleet]
     acceptance:
       - id: acc-cvl-fleet-1
-        given: fleet-packs 里 video-studio-fleet 模板与 cast 配置
+        given: >-
+          fleet-packs 已上架的 video-studio-fleet 模板与 cast 配置（roles pack `RrFgtQunCVzOemf4np5AWQ` v1 /
+          fleet pack `C6OQ8iJdICGH9dC9uBv0EQ` v1）
         when: 校验模板（validate_manifest）并 cast 到 fleet 运行面
         then: >-
-          7 个 members 与 orchestration 边（scout→writer→producer→reviewer→publisher→
-          engager→analyst→scout）齐全，gate_roles 只有 video-reviewer，cron 相邻 ≥30 分钟
+          7 个 members 与 handoff 边（analyst→scout→writer→producer→reviewer→publisher→engager）齐全，
+          gate_roles 只有 video-reviewer，cron 相邻 ≥30 分钟（07:00/08:30/09:15/10:00/10:45/11:30/13:00·19:00）
       - id: acc-cvl-fleet-2
         given: 已 cast 的团队连续跑过一个日周期
         when: 读 board 与 KPI slots
-        then: 当日 8 个 KPI slot 有真实计数（无数据时显示「无数据」而不是 0）
+        then: >-
+          当日 9 个 KPI slot（topics_picked / scripts_done / clips_rendered / issues_caught /
+          distributions_done / replies_sent / leads_found / metrics_collected / lessons_distilled）
+          有真实计数（无数据时显示「无数据」而不是 0）
+    links:
+      changes: [add-video-fleet-cadence]
+      repos: [fd-caas]
 
   - id: us-cvl-operator-inbox
     title: 闸口待办：一张只读清单列出今天等我拍板的事
@@ -458,3 +466,10 @@ history:
       新增 ready 故事 us-cvl-loop-replay（闭环回放面：content_item_timeline 只读聚合）并挂 change
       add-video-loop-replay（M9：item + 七类事件 created/review/distribution/comment/reply/metrics/note
       按时间升序 + 全量 counts + limit 截断 truncated；未知 id → not_found；空链只有 created、各段全 0）。
+  - version: 9
+    date: 2026-12-26
+    note: >-
+      故事 us-cvl-fleet-cadence 由 draft 升 ready 并挂 change add-video-fleet-cadence（M10：舰队日节奏面）。
+      video-studio-roles（`RrFgtQunCVzOemf4np5AWQ` v1）与 video-studio-fleet（`C6OQ8iJdICGH9dC9uBv0EQ` v1）
+      已上架铸得 packId；验收对齐实况：handoff 边为 analyst→scout→writer→producer→reviewer→publisher→engager
+      六条，KPI slot 共 9 个（topic/script/clip/issue/distribution/reply/lead/metrics/lesson）。
