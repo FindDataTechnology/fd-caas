@@ -34,3 +34,16 @@ decision_program: >-
   承接 acceptance.yaml 2 条故事场景证据）** / 2.1 review / 3.1 verify / merge。
 - 8 张卡（含 merge）全部声明 harness: doubao-cdp（用户约束 2026-12-25：其他通道无额度）。
 - 状态：已立 change、未派发（本机泵 disabled + 用户在 2026-12-25 晚要求「不用实测，继续迭代」）。
+
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`；M2 落在这里，不另开 worktree）。
+- 状态：**实现已落盘、待审/待合入**（用户「全部做」→ 本 worktree 直接实现 1.1–1.3；未启用 Tide 泵）。
+- 落盘：`content_loop/attribution.py`（确定性归因 v0：样本门 insufficient_sample 不写库；规则 A 平台对比 /
+  B 头部内容 / C 评论量；确定性 lesson id upsert；`list_lessons`）；`tools/content_loop.py` 新增
+  `lessons_derive()` / `lessons_list()`；`main.py` + `tool-surface.json` 登记（stdio 51 / content-loop 21 /
+  hosted 23）；`tests/test_content_loop_attribution.py`、`tests/test_content_loop_attribution_tools.py`、
+  `scripts/story_probe_content_attribution.py`。
+- 判据实跑：见 tasks.md 实现备注（新测试 13 + 4 passed；2 个 PROBE OK；selfcheck OK；openspec strict valid）。
+

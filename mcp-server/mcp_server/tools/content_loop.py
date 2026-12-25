@@ -10,7 +10,7 @@ from typing import Optional
 
 from ..db import database
 
-from ..content_loop import collect, fetchers, inbox, replay, reply, review, store
+from ..content_loop import attribution, collect, fetchers, inbox, replay, reply, review, store
 from ..content_loop import metrics as metrics_core
 from ..content_loop.fetchers import FetchError
 from ..content_loop.reply import ReplyError
@@ -516,3 +516,30 @@ def metrics_weekly_review(anchor: Optional[str] = None) -> dict:
         if code not in ("invalid_day", "invalid_now"):
             raise
         return {"ok": False, "error": code}
+
+
+# ─── M2 add-video-content-attribution：确定性归因 v0（2 工具） ────────────────
+
+
+def lessons_derive(min_items: int = 3, min_days: int = 2, ttl_days: int = 30) -> dict:
+    """确定性归因 v0：已发布内容 ≥min_days 天 ok 快照 → 平台对比 / 头部内容 / 评论量三条规则
+    → upsert content_notes(kind='lesson')。样本不足返回 insufficient_sample 且不写库。"""
+    conn = database.get_connection()
+    try:
+        return attribution.derive_lessons(
+            conn, min_items=min_items, min_days=min_days, ttl_days=ttl_days,
+        )
+    finally:
+        conn.close()
+
+
+def lessons_list(content_item_id: Optional[str] = None, valid_only: bool = True,
+                 limit: int = 50) -> dict:
+    """读回归因写出的 content_notes(kind='lesson')；valid_only 过滤过期行。只读。"""
+    conn = database.get_connection()
+    try:
+        return attribution.list_lessons(
+            conn, content_item_id=content_item_id, valid_only=valid_only, limit=limit,
+        )
+    finally:
+        conn.close()
