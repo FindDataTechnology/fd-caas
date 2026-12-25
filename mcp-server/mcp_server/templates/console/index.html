@@ -98,7 +98,7 @@
 
 <p class="muted">只读窗口：审片 / 回复审批 / 状态推进等拍板动作请走 MCP 工具（如 review_submit、engagement_reply、content_item_update）。</p>
 
-<template id="tpl-video"><video controls preload="metadata"></video></template>
+<template id="tpl-video"><video controls preload="auto"></video></template>
 
 <script>
 (function () {
@@ -330,7 +330,7 @@
           var node = tpl.content.firstElementChild.cloneNode(true);
           node.setAttribute("src", clip.media_url);
           node.setAttribute("controls", "controls");
-          node.setAttribute("preload", "metadata");
+          node.setAttribute("preload", "auto");
           box.appendChild(node);
           box.appendChild(el("div", "muted", clip.name));
         } else {
@@ -427,7 +427,9 @@
     } else {
       var ul4 = el("ul", "list");
       events.forEach(function (ev) {
-        ul4.appendChild(el("li", null, (ev.at || "—") + " · " + ev.type));
+        var label = ev.type;
+        if (ev.type === "reply" && ev.sent === false) { label = "reply（草稿未发）"; }
+        ul4.appendChild(el("li", null, (ev.at || "—") + " · " + label));
       });
       box.appendChild(ul4);
     }
