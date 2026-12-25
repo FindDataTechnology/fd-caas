@@ -84,6 +84,7 @@ tasks:
       - mcp-server/mcp_server/tools/content_loop.py
       - mcp-server/mcp_server/main.py
       - mcp-server/tool-surface.json
+      - mcp-server/scripts/selfcheck_surface.py
       - mcp-server/tests/test_hosted_surface.py
       - mcp-server/tests/test_content_loop_tools.py
     acceptance:
