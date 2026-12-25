@@ -2,7 +2,10 @@
 
 - 默认关闭：VAAS_PLATFORM_FETCH 不为真值时 fetch_comments / fetch_metrics 立刻回 fetch_disabled。
 - 登录态复用 fd-vaas-login 的 Playwright storage_state（cookies dir 可用 VAAS_COOKIE_DIR 覆盖）。
+- 平台差异（账号文件、评论/指标接口匹配串）来自 platform_adapters 的 profile（add-video-platform-adapters）。
 - transport 可注入（set_transport），单测/探针不发网络；默认 transport 懒加载 patchright。
+- 熔断门：平台连续失败达阈值后在读 cookie / 调 transport 前直接 platform_paused（platform_health）；
+  login_required / fetch_failed 记失败，成功清零。
 - 只负责「拿到平台原始 JSON」，归一化与落库仍走 M1 的 engagement_collect / metrics_collect。
 """
 
@@ -10,14 +13,14 @@ import json
 import os
 from pathlib import Path
 
-FETCH_PLATFORMS = ("xiaohongshu", "douyin")
+from . import platform_adapters
+
+FETCH_PLATFORMS = platform_adapters.platforms()
 ENABLE_ENV = "VAAS_PLATFORM_FETCH"
 COOKIE_DIR_ENV = "VAAS_COOKIE_DIR"
-ACCOUNT_FILES = {
-    "xiaohongshu": "xiaohongshu_uploader/account.json",
-    "douyin": "douyin_uploader/account.json",
-}
+ACCOUNT_FILES = platform_adapters.account_files()
 TRUTHY = ("1", "true", "on")
+_FAILURE_ERRORS = ("login_required", "fetch_failed")
 
 DISABLED_MESSAGE = (
     "平台抓取默认关闭：设 VAAS_PLATFORM_FETCH=1 并准备 fd-vaas-login 的 cookies 后再试"
@@ -54,6 +57,8 @@ def account_file(platform, cookie_dir=None) -> Path:
 
 def load_account(platform, cookie_dir=None) -> dict:
     """读 fd-vaas-login 的 account.json；缺文件 / 坏 JSON / cookies 空 → FetchError("login_required")。"""
+    if platform not in ACCOUNT_FILES:
+        raise FetchError("unknown_platform", f"不支持的平台 {platform}", {"platform": platform})
     p = account_file(platform, cookie_dir)
     details = {"platform": platform, "account_file": str(p)}
     try:
@@ -68,6 +73,16 @@ def load_account(platform, cookie_dir=None) -> dict:
     return out
 
 
+def _api_matches(platform, kind) -> tuple:
+    """按 profile 取该平台该 kind 的接口匹配串（comments→comment_api，metrics→metrics_api）。"""
+    profile = platform_adapters.get_profile(platform)
+    key = "comment_api" if kind == "comments" else "metrics_api"
+    matches = profile.get(key) or ()
+    if not matches:
+        raise FetchError("fetch_failed", f"profile 未配置 {platform} {kind} 的接口匹配串（{key}）")
+    return tuple(matches)
+
+
 def _default_transport(url, *, platform, kind, cookies, limit=20, cursor=None, timeout=20.0) -> dict:
     """默认 transport：用已登录 cookie 打开页面，截页面自己发出的 JSON 响应。懒加载 patchright。"""
     try:
@@ -75,10 +90,7 @@ def _default_transport(url, *, platform, kind, cookies, limit=20, cursor=None, t
     except Exception as exc:  # noqa: BLE001
         raise FetchError("fetch_failed", f"patchright 不可用：{exc}")
 
-    if platform == "xiaohongshu":
-        match = "comment/page" if kind == "comments" else "/feed"
-    else:
-        match = "comment/list" if kind == "comments" else "aweme/detail"
+    matches = _api_matches(platform, kind)
 
     captured = {}
     pw = None
@@ -91,7 +103,7 @@ def _default_transport(url, *, platform, kind, cookies, limit=20, cursor=None, t
 
         def on_response(resp):
             try:
-                if match in resp.url and resp.status == 200:
+                if any(m in resp.url for m in matches) and resp.status == 200:
                     captured["url"] = resp.url
                     captured["json"] = resp.json()
             except Exception:  # noqa: BLE001
@@ -116,7 +128,7 @@ def _default_transport(url, *, platform, kind, cookies, limit=20, cursor=None, t
             pass
 
     if "json" not in captured:
-        raise FetchError("fetch_failed", f"未捕获到 {platform} {kind} 响应（匹配 {match}）")
+        raise FetchError("fetch_failed", f"未捕获到 {platform} {kind} 响应（匹配 {','.join(matches)}）")
     return captured["json"]
 
 
@@ -144,6 +156,42 @@ def _check_platform(platform) -> dict | None:
     return None
 
 
+def _paused_result(platform) -> dict | None:
+    """熔断门：平台 paused → 结构化 platform_paused（不触网）；健康层异常时放行。"""
+    try:
+        from . import platform_health
+
+        paused = platform_health.is_paused(platform)
+    except Exception:  # noqa: BLE001
+        return None
+    if not paused:
+        return None
+    hint = paused.get("hint") or "平台连续失败已熔断，排查后调用 platform_health_reset 或 platform_health(probe=True) 解除"
+    return {
+        "ok": False,
+        "error": "platform_paused",
+        "platform": platform,
+        "reason": paused.get("reason"),
+        "hint": hint,
+        "message": hint,
+    }
+
+
+def _record_outcome(platform, kind, result) -> None:
+    """健康记账（旁路遥测，任何异常吞掉，不影响抓取结果）。"""
+    try:
+        from . import platform_health
+
+        if result.get("ok"):
+            platform_health.record_success(platform, kind=kind)
+        elif result.get("error") in _FAILURE_ERRORS:
+            platform_health.record_failure(
+                platform, result["error"], result.get("message"), kind=kind
+            )
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _fetch(platform, url, kind, *, limit=20, cursor=None, transport=None, cookie_dir=None,
            enabled=None) -> dict:
     bad = _check_platform(platform)
@@ -152,16 +200,21 @@ def _fetch(platform, url, kind, *, limit=20, cursor=None, transport=None, cookie
     on = fetch_enabled() if enabled is None else bool(enabled)
     if not on:
         return {"ok": False, "error": "fetch_disabled", "message": DISABLED_MESSAGE}
+    paused = _paused_result(platform)
+    if paused is not None:
+        return paused
     try:
         account = load_account(platform, cookie_dir=cookie_dir)
     except FetchError as exc:
-        return {
+        result = {
             "ok": False,
             "error": "login_required",
             "platform": platform,
             "account_file": exc.details.get("account_file"),
             "message": exc.message,
         }
+        _record_outcome(platform, kind, result)
+        return result
     fn = transport or get_transport()
     try:
         raw = fn(
@@ -169,13 +222,17 @@ def _fetch(platform, url, kind, *, limit=20, cursor=None, transport=None, cookie
             limit=limit, cursor=cursor, timeout=20.0,
         )
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": "fetch_failed", "message": str(exc)[:500]}
+        result = {"ok": False, "error": "fetch_failed", "message": str(exc)[:500]}
+        _record_outcome(platform, kind, result)
+        return result
     if not isinstance(raw, dict):
-        return {
+        result = {
             "ok": False,
             "error": "fetch_failed",
             "message": f"transport 应返回 dict，实际 {type(raw).__name__}",
         }
+        _record_outcome(platform, kind, result)
+        return result
     items = None
     if kind == "comments":
         data = raw.get("data")
@@ -183,7 +240,9 @@ def _fetch(platform, url, kind, *, limit=20, cursor=None, transport=None, cookie
             items = len(data["comments"])
         elif isinstance(raw.get("comments"), list):
             items = len(raw["comments"])
-    return {"ok": True, "platform": platform, "url": url, "kind": kind, "raw": raw, "items": items}
+    result = {"ok": True, "platform": platform, "url": url, "kind": kind, "raw": raw, "items": items}
+    _record_outcome(platform, kind, result)
+    return result
 
 
 def fetch_comments(platform, url, *, limit=20, cursor=None, transport=None, cookie_dir=None,

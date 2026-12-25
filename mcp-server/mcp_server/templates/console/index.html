@@ -32,6 +32,12 @@
   .slot .label { color: var(--muted); font-size: 12px; }
   .slot .value { font-size: 16px; font-weight: 600; }
   .slot.no_data .value { color: var(--muted); font-weight: 400; }
+  .pf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 8px; }
+  .pf-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .pf-card.attention { border-color: var(--warn); }
+  .pf-card h3 { margin: 0 0 4px; font-size: 14px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .pf-card small { color: var(--muted); display: block; }
+  .pf-card .hint { color: var(--warn); font-size: 12px; margin-top: 4px; }
   .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
   select, input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
   main { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 14px; align-items: start; }
@@ -87,6 +93,12 @@
   <div id="cadence-day" class="muted"></div>
   <div id="cadence-slots" class="slots"></div>
   <div id="cadence-roles"></div>
+</section>
+
+<section id="platforms">
+  <h2>平台健康</h2>
+  <div id="platforms-meta" class="muted"></div>
+  <div id="platforms-list" class="pf-grid"></div>
 </section>
 
 <section>
@@ -462,6 +474,48 @@
     }
   }
 
+  // ── 平台健康（platform_health 读面：cookie 过期 / 连续失败熔断 / 适配器 profile 版本） ──
+  function renderPlatforms(data) {
+    var adapter = data.adapter || {};
+    $("platforms-meta").textContent = "适配器 profile v" + (adapter.version === null || adapter.version === undefined ? "?" : adapter.version) +
+      " · " + (adapter.ok ? "已加载" : ("回退默认：" + (adapter.error || ""))) +
+      " · 来源 " + (adapter.source || "");
+    var box = $("platforms-list");
+    box.textContent = "";
+    var list = data.platforms || [];
+    if (!list.length) {
+      box.appendChild(el("p", "muted", "没有平台 profile。"));
+      return;
+    }
+    list.forEach(function (p) {
+      var card = el("div", "pf-card" + (p.needs_attention ? " attention" : ""));
+      var head = el("h3");
+      head.appendChild(el("span", "", p.label || p.platform));
+      var chipCls = p.status === "healthy" && !p.needs_attention ? "ok" : "pending";
+      head.appendChild(el("span", "chip " + chipCls, p.status || "healthy"));
+      var ck = p.cookie || {};
+      head.appendChild(el("span", "chip " + (ck.ok ? "ok" : "pending"), ck.ok ? "cookie 有效" : "需登录"));
+      card.appendChild(head);
+      card.appendChild(el("small", "", "cookies " + (ck.cookies_count || 0) + " 个" +
+        (ck.expires_at ? (" · 最晚到期 " + ck.expires_at) : (ck.expires_known ? "" : " · 无到期时间（会话 cookie）")) +
+        (ck.expiring_within_24h ? " · 24h 内到期" : "")));
+      var c = p.circuit || {};
+      card.appendChild(el("small", "", "连续失败 " + (c.consecutive_failures || 0) + "/" + (c.failure_threshold || "?") +
+        (p.last_success_at ? (" · 最近成功 " + p.last_success_at) : " · 尚无成功记录")));
+      if (p.last_error) {
+        card.appendChild(el("small", "", "最近失败：" + p.last_error + "（" + (p.last_error_message || "") + "）"));
+      }
+      if (p.last_probe_at) {
+        card.appendChild(el("small", "", "最近探针：" + p.last_probe_at + " · " + (p.last_probe_result && p.last_probe_result.ok ? "OK" : (p.last_probe_result && p.last_probe_result.error ? p.last_probe_result.error : "—"))));
+      }
+      var pa = p.adapter || {};
+      card.appendChild(el("small", "", "platform profile v" + (pa.version === null || pa.version === undefined ? "?" : pa.version) +
+        " · 最近验证 " + (pa.last_verified_at || "未验证")));
+      if (p.hint) { card.appendChild(el("div", "hint", p.hint)); }
+      box.appendChild(card);
+    });
+  }
+
   // ── 加载 ──
   function loadBoard() {
     var st = $("status-filter").value;
@@ -484,9 +538,13 @@
     return fetchJSON("/api/content/cadence").then(renderCadence);
   }
 
+  function loadPlatforms() {
+    return fetchJSON("/api/content/platforms").then(renderPlatforms);
+  }
+
   function loadAll() {
     showError("");
-    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadCadence()]).catch(function (err) {
+    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadCadence(), loadPlatforms()]).catch(function (err) {
       showError("加载失败：" + err.message);
     });
   }

@@ -361,6 +361,28 @@ def init_schema(db_path: Optional[Path] = None) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_reply_log_time ON reply_log(created_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_reply_log_thread ON reply_log(thread_id)")
 
+    # ─── 平台健康与熔断（openspec: add-video-platform-adapters）──────────────
+    # 一平台一行：status=healthy|degraded|paused；连续失败达阈值（profile circuit.failure_threshold）
+    # 置 paused，后续抓取 / 回复在触网前直接 platform_paused；成功 / reset / 探针成功解除。
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS platform_health (
+            platform TEXT PRIMARY KEY,
+            status TEXT NOT NULL DEFAULT 'healthy',
+            consecutive_failures INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            last_error_message TEXT,
+            last_error_at TEXT,
+            last_success_at TEXT,
+            paused_at TEXT,
+            paused_reason TEXT,
+            last_probe_at TEXT,
+            last_probe_result JSON,
+            last_reset_by TEXT,
+            last_reset_at TEXT,
+            updated_at TEXT NOT NULL
+        )
+    """)
+
     conn.commit()
     conn.close()
 

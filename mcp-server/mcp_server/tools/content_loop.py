@@ -12,6 +12,7 @@ from ..db import database
 
 from ..content_loop import attribution, cadence, collect, fetchers, inbox, replay, reply, review, store
 from ..content_loop import metrics as metrics_core
+from ..content_loop import platform_health as platform_health_core
 from ..content_loop.fetchers import FetchError
 from ..content_loop.reply import ReplyError
 
@@ -564,3 +565,80 @@ def fleet_cadence_board(day: Optional[str] = None) -> dict:
         if code not in ("invalid_day", "invalid_now"):
             raise
         return {"ok": False, "error": code}
+
+
+# ─── add-video-platform-adapters：平台健康 / 熔断 / 干跑探针（2 工具） ────────
+
+
+def platform_health(
+    platform: Optional[str] = None,
+    probe: bool = False,
+    url: Optional[str] = None,
+) -> dict:
+    """平台适配器健康读面 / 干跑探针（不发送任何内容）。
+
+    - platform 省略且 probe=False：返回全平台健康板（adapter 版本与来源 / 每平台 cookie 过期 /
+      熔断状态 / 连续失败 / 最近失败与探针结果 / hint）。
+    - platform 指定且 probe=False：只返回该平台条目。
+    - probe=True（需 platform）：过登录态门 → 打开作品页（url 或该平台最新分发 url）→ 截评论接口 →
+      定位评论节点 / 回复按钮 / 输入框后停下（不输入不发送）；错误分类 login_required / api_changed /
+      dom_changed / probe_failed；结果写 platform_health 表，成功可解除熔断。
+    """
+    if probe:
+        if not platform:
+            return {"ok": False, "error": "platform_required", "message": "probe=True 需指定 platform"}
+        available = platform_health_core.available_platforms()
+        if platform not in available:
+            return {
+                "ok": False,
+                "error": "unknown_platform",
+                "platform": platform,
+                "available": list(available),
+                "message": f"不支持的平台 {platform}",
+            }
+        res = platform_health_core.run_probe(platform, url=url)
+        out = dict(res)
+        entry = platform_health_core.build_entry(platform)
+        if entry is not None:
+            out["platform_entry"] = entry
+        return out
+    if platform is not None:
+        available = platform_health_core.available_platforms()
+        if platform not in available:
+            return {
+                "ok": False,
+                "error": "unknown_platform",
+                "platform": platform,
+                "available": list(available),
+                "message": f"不支持的平台 {platform}",
+            }
+        entry = platform_health_core.build_entry(platform)
+        return {"ok": True, "adapter": platform_health_core.adapter_info(), "platform": entry}
+    board = platform_health_core.build_board()
+    return {"ok": True, **board}
+
+
+def platform_health_reset(platform: str, by: Optional[str] = None) -> dict:
+    """解除某平台的连续失败熔断：status 回 healthy、consecutive_failures 清零、记 last_reset_by/at。
+
+    只清熔断状态，保留 last_error / last_probe 现场供排查；修好登录态或更新 profile 后
+    用 platform_health(platform, probe=True) 验证。
+    """
+    available = platform_health_core.available_platforms()
+    if platform not in available:
+        return {
+            "ok": False,
+            "error": "unknown_platform",
+            "platform": platform,
+            "available": list(available),
+            "message": f"不支持的平台 {platform}",
+        }
+    state = platform_health_core.reset(platform, by=by)
+    return {
+        "ok": True,
+        "platform": platform,
+        "status": state.get("status", "healthy"),
+        "consecutive_failures": int(state.get("consecutive_failures") or 0),
+        "last_reset_by": state.get("last_reset_by"),
+        "last_reset_at": state.get("last_reset_at"),
+    }

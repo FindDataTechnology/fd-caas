@@ -358,7 +358,7 @@ def test_template_offline_guards():
     template = console_server.TEMPLATE_PATH
     assert template.is_file()
     text = template.read_text(encoding="utf-8")
-    for needle in ("视频内容控制台", "<video", "闸口待办", "本周复盘", "舰队日节奏", "待审片",
+    for needle in ("视频内容控制台", "<video", "闸口待办", "本周复盘", "舰队日节奏", "平台健康", "待审片",
                    "待确认发布", "待审回复", "已升级线索"):
         assert needle in text, needle
     assert "http://" not in text
@@ -368,6 +368,7 @@ def test_template_offline_guards():
     assert "/api/content/weekly" in text
     assert "/api/content/inbox" in text
     assert "/api/content/cadence" in text
+    assert "/api/content/platforms" in text
 
     pyproject = (REPO_MCP / "pyproject.toml").read_text(encoding="utf-8")
     assert "templates/console/*.html" in pyproject

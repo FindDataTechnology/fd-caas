@@ -70,6 +70,7 @@ from .tools.content_loop import (
     lessons_derive,
     lessons_list,
     fleet_cadence_contract, fleet_cadence_board,
+    platform_health, platform_health_reset,
 )
 from .tools.edit import edit_plan, edit_render
 
@@ -101,6 +102,8 @@ HOSTED_EXCLUDED = {
     edit_render,
     fleet_cadence_contract,
     fleet_cadence_board,
+    platform_health,
+    platform_health_reset,
 }
 
 CANONICAL_TOOLS = [
@@ -133,6 +136,8 @@ CANONICAL_TOOLS = [
     edit_render,
     fleet_cadence_contract,
     fleet_cadence_board,
+    platform_health,
+    platform_health_reset,
 ]
 for fn in CANONICAL_TOOLS:
     if is_hosted() and fn in HOSTED_EXCLUDED:

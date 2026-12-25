@@ -17,13 +17,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from typing import Any, Callable, Optional
 
-from . import fetchers
-
-SUPPORTED_PLATFORMS = ("xiaohongshu", "douyin")
+from . import fetchers, platform_adapters
 
 _POLL_MS = 250
 _SNIPPET_LEN = 24
@@ -42,61 +41,21 @@ class ReplySendError(Exception):
         self.details = details or {}
 
 
-PLATFORM_PROFILES: dict[str, dict[str, Any]] = {
-    "xiaohongshu": {
-        "comment_api": ("comment/page",),
-        "reply_api": ("comment/post",),
-        "comment_item_selectors": (
-            "div.comment-item",
-            ".comment-item",
-            "[class*='comment-item']",
-        ),
-        "reply_button_selectors": (
-            ".reply",
-            "button.reply",
-            "[class*='reply']",
-        ),
-        "reply_button_texts": ("回复",),
-        "input_selectors": (
-            "textarea",
-            "input[type='text']",
-            "[contenteditable='true']",
-            "[contenteditable='']",
-        ),
-        "send_button_selectors": (
-            "button.send",
-            "button.submit",
-            "[class*='send']",
-        ),
-        "send_button_texts": ("发送",),
-    },
-    "douyin": {
-        "comment_api": ("comment/list",),
-        "reply_api": ("comment/publish",),
-        "comment_item_selectors": (
-            "[data-e2e='comment-item']",
-            "[class*='comment-item']",
-        ),
-        "reply_button_selectors": (
-            "[data-e2e='comment-reply']",
-            ".reply",
-        ),
-        "reply_button_texts": ("回复",),
-        "input_selectors": (
-            "[data-e2e='comment-input']",
-            "textarea",
-            "[contenteditable='true']",
-            "[contenteditable='']",
-            "input[type='text']",
-        ),
-        "send_button_selectors": (
-            "[data-e2e='comment-send']",
-            "button.send",
-            "[class*='send']",
-        ),
-        "send_button_texts": ("发送",),
-    },
-}
+def _load_profiles() -> dict[str, dict[str, Any]]:
+    """平台选择器 / 接口匹配串来自 scripts/policy/platform-adapters.json（add-video-platform-adapters）。"""
+    loaded = platform_adapters.load_config()
+    return dict(loaded["config"]["platforms"])
+
+
+PLATFORM_PROFILES: dict[str, dict[str, Any]] = _load_profiles()
+SUPPORTED_PLATFORMS = tuple(PLATFORM_PROFILES.keys())
+
+
+def profile_for(platform: str) -> dict[str, Any]:
+    """当前生效的平台 profile；设了 VAAS_PLATFORM_ADAPTERS 覆盖时每次重读（运维改 JSON 即生效）。"""
+    if os.environ.get(platform_adapters.PROFILE_ENV):
+        return platform_adapters.get_profile(platform)
+    return PLATFORM_PROFILES.get(platform) or {}
 
 
 # ─── JSON 解析（平台接口响应 → id/正文） ─────────────────────────────────────
@@ -444,7 +403,7 @@ def _wait_for_reply_result(page, capture, inp, timeout_s):
 def send_reply_on_page(page, platform, platform_comment_id, text, *, timeout=30,
                        capture=None, post_url=None, goto=True) -> dict:
     """在已打开（或待打开）的 page 上完成一次评论回复：定位 → 点回复 → 填正文 → 点发送 → 取回执。"""
-    profile = PLATFORM_PROFILES[platform]
+    profile = profile_for(platform) or PLATFORM_PROFILES[platform]
     if capture is None:
         capture = attach_capture(page, profile)
     if goto and post_url:
@@ -534,7 +493,7 @@ def _launch_browser(pw):
 
 def default_driver(platform, post_url, platform_comment_id, text, *, cookies, timeout=30) -> dict:
     """默认浏览器驱动：headless Chromium 带 cookies 打开作品页走 send_reply_on_page。"""
-    profile = PLATFORM_PROFILES[platform]
+    profile = profile_for(platform) or PLATFORM_PROFILES[platform]
     sync_playwright = _load_sync_playwright()
     pw = None
     browser = None
@@ -589,8 +548,10 @@ def send_reply(platform, post_url, platform_comment_id, text, *, timeout=30,
                driver=None, cookie_dir=None) -> dict:
     """真实回复发送入口（reply-gate 的默认 transport 走这里）。
 
-    门序：平台门 → 正文门 → 作品 url 门 → 登录态门（fetchers.load_account，缺登录态抛
-    FetchError("login_required")）→ 调 driver（默认浏览器 DOM 驱动）。
+    门序：平台门 → 正文门 → 作品 url 门 → 熔断门（platform_health paused → ReplySendError
+    ("platform_paused")，不读 cookie、不启浏览器）→ 登录态门（fetchers.load_account，缺登录态抛
+    FetchError("login_required")）→ 调 driver（默认浏览器 DOM 驱动）。成功清零连续失败/解除熔断，
+    失败（login_required / 各类 ReplySendError）记为失败并入连续失败计数。
     失败抛 ReplySendError / FetchError；不抛裸异常。
     """
     if platform not in SUPPORTED_PLATFORMS:
@@ -605,19 +566,38 @@ def send_reply(platform, post_url, platform_comment_id, text, *, timeout=30,
     if not post_url:
         raise ReplySendError("missing_post_url", "缺少作品链接 post_url")
 
-    account = fetchers.load_account(platform, cookie_dir=cookie_dir)  # FetchError login_required
+    from . import platform_health
+
+    paused = platform_health.is_paused(platform)
+    if paused:
+        hint = paused.get("hint") or "平台连续失败已熔断，排查后调用 platform_health_reset 或 platform_health(probe=True) 解除"
+        raise ReplySendError(
+            "platform_paused", hint,
+            {"platform": platform, "reason": paused.get("reason")},
+        )
+    try:
+        account = fetchers.load_account(platform, cookie_dir=cookie_dir)  # FetchError login_required
+    except fetchers.FetchError as exc:
+        platform_health.record_failure(platform, exc.code, exc.message)
+        raise
     fn = driver or get_driver() or default_driver
     try:
         result = fn(
             platform, post_url, str(platform_comment_id), body,
             cookies=account["cookies"], timeout=timeout,
         )
-    except ReplySendError:
+    except ReplySendError as exc:
+        platform_health.record_failure(platform, exc.code, exc.message)
         raise
     except Exception as exc:  # noqa: BLE001
-        raise ReplySendError("reply_failed", f"回复发送失败：{str(exc)[:300]}")
+        err = ReplySendError("reply_failed", f"回复发送失败：{str(exc)[:300]}")
+        platform_health.record_failure(platform, err.code, err.message)
+        raise err
     if not isinstance(result, dict):
-        raise ReplySendError("reply_failed", f"driver 应返回 dict，实际 {type(result).__name__}")
+        err = ReplySendError("reply_failed", f"driver 应返回 dict，实际 {type(result).__name__}")
+        platform_health.record_failure(platform, err.code, err.message)
+        raise err
+    platform_health.record_success(platform, kind="reply")
     out = dict(result)
     out.setdefault("sent", True)
     out.setdefault("platform_reply_id", None)

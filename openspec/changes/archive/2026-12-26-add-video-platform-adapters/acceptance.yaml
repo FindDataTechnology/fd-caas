@@ -1,0 +1,14 @@
+story: us-cvl-platform-health
+scenarios:
+  - id: acc-cvl-platform-1
+    title: 适配器 profile 外置与平台健康读面
+    probe: mcp-server/scripts/story_probe_platform_adapters.py
+    case: profile_and_board
+  - id: acc-cvl-platform-2
+    title: 连续失败熔断、platform_paused 与 reset 解除
+    probe: mcp-server/scripts/story_probe_platform_adapters.py
+    case: circuit_breaker
+  - id: acc-cvl-platform-3
+    title: 干跑探针成功与失败分类
+    probe: mcp-server/scripts/story_probe_platform_adapters.py
+    case: probe_classification

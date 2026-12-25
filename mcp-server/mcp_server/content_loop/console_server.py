@@ -7,6 +7,7 @@
   /api/content/weekly?anchor=     周复盘（M11 weekly_review）
   /api/content/cadence?day=       舰队日节奏 9 槽（M10 build_cadence_board）
   /api/content/inbox?limit=       闸口待办（M8 build_inbox）
+  /api/content/platforms          平台健康读面（add-video-platform-adapters build_board）
   /media/<relpath>                downloads 根内静态托管（越界 403）
 
 错误约定：未知路径 / 未知 id → 404 {"error":"not_found"}；非法 anchor → 400 {"error":"invalid_day"}；
@@ -25,6 +26,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from ..db import database
 from . import cadence, console, inbox
 from . import metrics as metrics_core
+from . import platform_health as platform_health_core
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
@@ -158,6 +160,10 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
                     return self._error(400, "invalid_limit")
                 raise
             return self._send_json(200, data)
+
+        if path == "/api/content/platforms":
+            data = platform_health_core.build_board()
+            return self._send_json(200, {"ok": True, **data})
 
         if path.startswith("/media/"):
             return self._serve_media(path[len("/media/"):])

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_server.content_loop import cadence, console, console_server, inbox
+from mcp_server.content_loop import cadence, console, console_server, inbox, platform_health
 from mcp_server.db import database
 
 MP4_BYTES = b"\x00\x00\x00\x20ftypisom" + b"x" * 64
@@ -173,7 +173,8 @@ def test_port_allocated_and_root_html(server):
     text = body.decode("utf-8")
     assert "视频内容控制台" in text
     assert "<video" in text
-    assert "闸口待办" in text and "本周复盘" in text
+    assert "闸口待办" in text and "本周复盘" in text and "平台健康" in text
+    assert "/api/content/platforms" in text
     assert "http://" not in text and "https://" not in text
 
 
@@ -268,6 +269,20 @@ def test_inbox_endpoint_matches_module(server):
     assert json.loads(body) == {"error": "invalid_limit"}
 
 
+def test_platforms_endpoint_matches_board(server):
+    port = server.server_address[1]
+    status, _, body = _get(port, "/api/content/platforms")
+    assert status == 200
+    data = json.loads(body)
+    assert data["ok"] is True
+    board = platform_health.build_board()
+    assert data["counts"] == board["counts"]
+    assert [p["platform"] for p in data["platforms"]] == ["xiaohongshu", "douyin"]
+    for entry in data["platforms"]:
+        assert "cookie" in entry and "circuit" in entry and "needs_attention" in entry
+    assert data["adapter"]["ok"] is True
+
+
 def test_unknown_route_and_method_not_allowed(server):
     port = server.server_address[1]
     status, _, body = _get(port, "/nope")
@@ -308,7 +323,7 @@ def test_read_only_across_requests(server, env):
     before = _table_counts(env["db"])
     for path in ("/", "/api/content/board", "/api/content/item/i-pub",
                  "/api/content/weekly?anchor=2026-12-30", "/api/content/inbox",
-                 "/api/content/item/nope", "/nope"):
+                 "/api/content/platforms", "/api/content/item/nope", "/nope"):
         _get(port, path)
     assert _table_counts(env["db"]) == before
 

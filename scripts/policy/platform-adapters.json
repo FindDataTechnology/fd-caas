@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "version": 1,
+  "updated_at": "2026-12-26",
+  "note": "第三方平台适配器 profile：平台接口匹配串 / 回复 DOM 选择器 / 账号登录态文件。平台改版时只改对应平台段（last_verified_at 记最近一次 platform_health(probe=True) 成功的日期），不改代码；VAAS_PLATFORM_ADAPTERS 可指向替代文件。",
+  "circuit": {
+    "failure_threshold": 3
+  },
+  "platforms": {
+    "xiaohongshu": {
+      "label": "小红书",
+      "account_file": "xiaohongshu_uploader/account.json",
+      "comment_api": ["comment/page"],
+      "metrics_api": ["/feed"],
+      "reply_api": ["comment/post"],
+      "comment_item_selectors": [
+        "div.comment-item",
+        ".comment-item",
+        "[class*='comment-item']"
+      ],
+      "reply_button_selectors": [".reply", "button.reply", "[class*='reply']"],
+      "reply_button_texts": ["回复"],
+      "input_selectors": [
+        "textarea",
+        "input[type='text']",
+        "[contenteditable='true']",
+        "[contenteditable='']"
+      ],
+      "send_button_selectors": ["button.send", "button.submit", "[class*='send']"],
+      "send_button_texts": ["发送"],
+      "last_verified_at": null
+    },
+    "douyin": {
+      "label": "抖音",
+      "account_file": "douyin_uploader/account.json",
+      "comment_api": ["comment/list"],
+      "metrics_api": ["aweme/detail"],
+      "reply_api": ["comment/publish"],
+      "comment_item_selectors": [
+        "[data-e2e='comment-item']",
+        "[class*='comment-item']"
+      ],
+      "reply_button_selectors": ["[data-e2e='comment-reply']", ".reply"],
+      "reply_button_texts": ["回复"],
+      "input_selectors": [
+        "[data-e2e='comment-input']",
+        "textarea",
+        "[contenteditable='true']",
+        "[contenteditable='']",
+        "input[type='text']"
+      ],
+      "send_button_selectors": ["[data-e2e='comment-send']", "button.send", "[class*='send']"],
+      "send_button_texts": ["发送"],
+      "last_verified_at": null
+    }
+  }
+}

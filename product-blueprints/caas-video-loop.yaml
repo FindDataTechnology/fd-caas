@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 12
+version: 13
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -331,6 +331,41 @@ user_stories:
           草稿 sent_at 仍 NULL；空 cookie 目录 → login_required 并留审计、不调 driver
     links:
       changes: [add-video-reply-send]
+      repos: [fd-caas]
+
+  - id: us-cvl-platform-health
+    title: 平台适配器外置与健康自检：登录态过期检查、干跑探针、连续失败熔断
+    as_a: r-operator
+    i_want: >-
+      把第三方平台的接口匹配串与回复 DOM 选择器收进一份可改的 profile
+      （scripts/policy/platform-adapters.json），并用 platform_health 看每平台登录态是否过期、
+      是否已被连续失败熔断，必要时干跑一次探针（只定位不发送）验证页面/接口还认得；
+      连续失败达阈值自动暂停该平台的抓取与回复，修好后 reset 或探针成功恢复
+    so_that: 小红书 / 抖音的登录态和页面频繁变化时有预警、有止损、有验证手段，不用等人工跑任务撞错
+    status: ready
+    roles: [r-operator, r-lead]
+    acceptance:
+      - id: acc-cvl-platform-1
+        given: 仓库内 scripts/policy/platform-adapters.json（两平台段），以及一份改过 version 的覆盖文件 / 坏 JSON
+        when: 调 platform_health() 与 platform_adapters.load_config（VAAS_PLATFORM_ADAPTERS 覆盖）
+        then: >-
+          默认 profile 加载 ok=true、含 xiaohongshu/douyin 全部字段；platform_health() 返回 adapter 元信息 +
+          两平台条目（cookie / circuit / hint）；覆盖文件读回新 version 且抓取匹配串随之变化；坏 JSON 回退内置默认
+          并 ok=false + error
+      - id: acc-cvl-platform-2
+        given: 有 cookie 的 xiaohongshu，注入持续失败的 transport
+        when: 连续 3 次 engagement_fetch 失败后再调 engagement_fetch 并尝试 send_reply，然后 platform_health_reset
+        then: >-
+          第 3 次失败后 status=paused、consecutive_failures=3；后续抓取返回 platform_paused 且 transport 零调用；
+          send_reply 抛 platform_paused 且 driver 零调用；reset 后恢复 healthy 并能正常抓取
+      - id: acc-cvl-platform-3
+        given: 空 cookie 目录，以及可注入的假 probe driver（成功 / dom_changed / api_changed / probe_failed）
+        when: 调 platform_health("xiaohongshu", probe=True)（或传 url / 取该平台最新分发 url）
+        then: >-
+          无 cookie → login_required 并计失败；成功 → steps 全 ok、连续失败清零、last_probe_result 记录；
+          三类失败按错误码分类、记 last_error 并计数，连续失败达阈值 paused 后 probe 成功解除熔断
+    links:
+      changes: [add-video-platform-adapters]
       repos: [fd-caas]
 
   - id: us-cvl-edit-edl
@@ -663,3 +698,11 @@ history:
       平台 DOM 发送（小红书 / 抖音：fd-vaas-login cookies → headless 浏览器打开作品页 → 截评论接口
       按 platform_comment_id 定位评论 → 点回复 → 填正文 → 点发送 → 拿 platform_reply_id；
       driver 可注入，评论找不到 / 平台失败 / 缺登录态均结构化报错并留审计；不新增 MCP 工具、不改 schema）。
+  - version: 13
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-platform-health（平台适配器外置与健康自检）并挂 change add-video-platform-adapters：
+      scripts/policy/platform-adapters.json 外置平台差异（接口匹配串 / 回复 DOM 选择器 / 账号文件，VAAS_PLATFORM_ADAPTERS
+      可覆盖，坏配置回退默认）+ content_loop/platform_health.py（platform_health 表、连续失败达阈值熔断并在抓取/回复前
+      返回 platform_paused、cookie 过期检查、干跑探针不发送、失败分类）+ 本地工具 platform_health /
+      platform_health_reset（stdio 55 → 57，hosted 保持 23）+ 控制台 /api/content/platforms 与「平台健康」面板。
