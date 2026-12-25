@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 2
+version: 3
 updated: 2026-12-25
 domain: caas-video-loop
 
@@ -186,8 +186,20 @@ user_stories:
         given: 平台参数为一个未注册平台（如 "kuaishou"）
         when: 调 engagement_collect
         then: 返回 ok=false 的 unknown_platform 错误并列出当前可用平台（至少含 xiaohongshu、douyin）
+      - id: acc-cvl-engagement-4
+        given: 平台真实抓取开关 VAAS_PLATFORM_FETCH 未开启（默认），或已开启但该平台没有 fd-vaas-login 登录态（cookie 文件缺失）
+        when: 调 engagement_fetch(content_item_id, platform="xiaohongshu")
+        then: >-
+          返回 ok=false 的结构化错误（fetch_disabled 或 login_required，带说明），不发网络请求、
+          comment_threads 不新增任何行
+      - id: acc-cvl-engagement-5
+        given: 一条已发布 content_item（分发记录里有该平台 url）与一个注入的假 transport，其 raw 为小红书评论接口形状（一级评论 + sub_comments 二级回复）
+        when: 把 VAAS_PLATFORM_FETCH 设为 1 后调 engagement_fetch(content_item_id, platform="xiaohongshu")
+        then: >-
+          写入的 comment_threads 行与直接 engagement_collect 同一 raw 一致（二级回复 parent_id 指向一级评论）；
+          再调一次 engagement_fetch 新增 0 行、总数不变
     links:
-      changes: [add-video-content-loop]
+      changes: [add-video-content-loop, add-video-engagement-fetch]
       repos: [fd-caas]
 
   - id: us-cvl-metrics-snapshot
@@ -215,8 +227,15 @@ user_stories:
         given: 同一 content_item、同一平台、同一天
         when: 用不同数字的 payload 连续调两次 metrics_collect
         then: 当天只保留一行快照（upsert），metrics_query 返回的 views 是第二次的值
+      - id: acc-cvl-metrics-4
+        given: 一条已发布 content_item（分发记录里有该平台 url）与一个注入的假 transport，其 raw 为小红书指标 payload（view_count/liked_count/comment_count/collected_count/share_count）
+        when: 把 VAAS_PLATFORM_FETCH 设为 1 后调 metrics_fetch(content_item_id, platform="xiaohongshu")；以及开关未开时再调一次
+        then: >-
+          开关开时 metrics_snapshots 写入当天一行，payload.status="ok"、metrics 五键等于 payload 数字、
+          source 标出平台抓取（fetch:xiaohongshu）；开关未开时返回 ok=false、error="fetch_disabled"
+          且不写快照
     links:
-      changes: [add-video-content-loop]
+      changes: [add-video-content-loop, add-video-engagement-fetch]
       repos: [fd-caas]
 
   - id: us-cvl-lessons-feedback
@@ -336,3 +355,9 @@ history:
       us-cvl-lessons-feedback 由 draft 升 ready 并挂 change add-video-content-attribution
       （归因 v0：metrics_snapshots + comment_threads → content_notes kind=lesson，样本门 +
       相关措辞 + confidence + expires_at；小样本 insufficient_sample 不写库）。
+  - version: 3
+    date: 2026-12-25
+    note: >-
+      两个 ready 故事 us-cvl-engagement-collect / us-cvl-metrics-snapshot 挂 change
+      add-video-engagement-fetch（M4：小红书/抖音真实抓取，env-gated + 复用 fd-vaas-login 登录态 +
+      可注入 transport；新增 3 条 acceptance：acc-cvl-engagement-4/5、acc-cvl-metrics-4）。

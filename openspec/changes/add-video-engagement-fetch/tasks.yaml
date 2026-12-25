@@ -1,0 +1,111 @@
+# 机器可读任务计划（派发器唯一读取的任务来源）；tasks.md 是人读投影。
+#
+# 判据约定：全部在卡片 runCwd（= 本 change 的 worktree 根）下执行。
+# Python 解释器用 worktree 内的 mcp-server/.venv（uv 建，.gitignore 已忽略；CI 走全量安装）。
+# 6 张卡（含 merge 占位）全部声明 harness: doubao-cdp（用户约束 2026-12-25：其他通道无额度）。
+tasks:
+  - id: "1.1"
+    kind: implement
+    role: tide-implementer
+    change: add-video-engagement-fetch
+    harness: doubao-cdp
+    files:
+      - mcp-server/mcp_server/content_loop/fetchers.py
+      - mcp-server/tests/test_content_loop_fetchers.py
+    acceptance:
+      - id: fetchers-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_fetchers.py
+      - id: fetchers-api-exported
+        kind: command-succeeds
+        command: bash -c 'grep -q "def fetch_comments" mcp-server/mcp_server/content_loop/fetchers.py && grep -q "def fetch_metrics" mcp-server/mcp_server/content_loop/fetchers.py && grep -q "def set_transport" mcp-server/mcp_server/content_loop/fetchers.py && grep -q "def get_transport" mcp-server/mcp_server/content_loop/fetchers.py && grep -q "VAAS_PLATFORM_FETCH" mcp-server/mcp_server/content_loop/fetchers.py && grep -q "VAAS_COOKIE_DIR" mcp-server/mcp_server/content_loop/fetchers.py && grep -q "fetch_disabled" mcp-server/mcp_server/content_loop/fetchers.py && grep -q "login_required" mcp-server/mcp_server/content_loop/fetchers.py && grep -q "unknown_platform" mcp-server/mcp_server/content_loop/fetchers.py && grep -q "fetch_failed" mcp-server/mcp_server/content_loop/fetchers.py'
+    cls: codeable
+
+  - id: "1.2"
+    kind: implement
+    role: tide-implementer
+    change: add-video-engagement-fetch
+    harness: doubao-cdp
+    needs: ["1.1"]
+    files:
+      - mcp-server/mcp_server/tools/content_loop.py
+      - mcp-server/mcp_server/main.py
+      - mcp-server/tool-surface.json
+      - mcp-server/tests/test_hosted_surface.py
+      - mcp-server/tests/test_content_loop_fetch_tools.py
+    acceptance:
+      - id: fetch-tools-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_fetch_tools.py mcp-server/tests/test_hosted_surface.py
+      - id: hosted-surface-selfcheck-ok
+        kind: command-succeeds
+        command: bash -c 'mcp-server/.venv/bin/python mcp-server/scripts/selfcheck_surface.py | grep -q "SELFCHECK OK"'
+      - id: two-fetch-tools-registered
+        kind: command-succeeds
+        command: bash -c 'for t in engagement_fetch metrics_fetch; do grep -q "$t" mcp-server/mcp_server/tools/content_loop.py || exit 1; grep -q "$t" mcp-server/mcp_server/main.py || exit 1; grep -q "$t" mcp-server/tool-surface.json || exit 1; done'
+    cls: codeable
+
+  # 1.3 是终端 implement 卡：dispatcher 会把 acceptance.yaml 的 3 条故事场景证据挂在它 gate 上。
+  - id: "1.3"
+    kind: implement
+    role: tide-implementer
+    change: add-video-engagement-fetch
+    harness: doubao-cdp
+    needs: ["1.2"]
+    files:
+      - mcp-server/scripts/story_probe_engagement_fetch.py
+    acceptance:
+      - id: story-probe-all-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_engagement_fetch.py all
+      - id: story-probe-scenarios-present
+        kind: command-succeeds
+        command: bash -c 'grep -q "acc-cvl-engagement-4" mcp-server/scripts/story_probe_engagement_fetch.py && grep -q "acc-cvl-engagement-5" mcp-server/scripts/story_probe_engagement_fetch.py && grep -q "acc-cvl-metrics-4" mcp-server/scripts/story_probe_engagement_fetch.py'
+    cls: codeable
+
+  - id: "2.1"
+    kind: review
+    role: tide-reviewer
+    change: add-video-engagement-fetch
+    harness: doubao-cdp
+    needs: ["1.1", "1.2", "1.3"]
+    files: []
+    acceptance:
+      - id: openspec-strict-zero
+        kind: command-succeeds
+        command: openspec validate add-video-engagement-fetch --strict
+      - id: new-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_fetchers.py mcp-server/tests/test_content_loop_fetch_tools.py mcp-server/tests/test_hosted_surface.py
+      - id: spec-requirements-have-scenarios
+        kind: command-succeeds
+        command: bash -c 'for f in openspec/changes/add-video-engagement-fetch/specs/*/spec.md; do r=$(grep -c "^### Requirement:" "$f"); s=$(grep -c "^#### Scenario:" "$f"); [ "$r" -ge 1 ] || exit 1; [ "$s" -ge "$r" ] || exit 1; done'
+      - id: full-suite-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests
+      - id: story-probe-all-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_engagement_fetch.py all
+    cls: codeable
+
+  - id: "3.1"
+    kind: verify
+    role: tide-verifier
+    change: add-video-engagement-fetch
+    harness: doubao-cdp
+    needs: ["2.1"]
+    files: []
+    acceptance:
+      - id: openspec-strict-zero
+        kind: command-succeeds
+        command: openspec validate add-video-engagement-fetch --strict
+      - id: full-suite-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests
+      - id: hosted-surface-selfcheck-ok
+        kind: command-succeeds
+        command: bash -c 'mcp-server/.venv/bin/python mcp-server/scripts/selfcheck_surface.py | grep -q "SELFCHECK OK"'
+      - id: story-probe-all-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_engagement_fetch.py all
+    cls: codeable
