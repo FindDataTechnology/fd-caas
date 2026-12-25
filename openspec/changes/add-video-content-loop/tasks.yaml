@@ -1,0 +1,138 @@
+# 机器可读任务计划（派发器唯一读取的任务来源）；tasks.md 是人读投影。
+#
+# 判据约定：全部在卡片 runCwd（= 本 change 的 worktree 根）下执行。
+# Python 解释器用 worktree 内的 mcp-server/.venv（uv 建，.gitignore 已忽略；CI 走全量安装）。
+tasks:
+  - id: "1.1"
+    kind: implement
+    role: tide-implementer
+    change: add-video-content-loop
+    files:
+      - mcp-server/mcp_server/db/database.py
+      - mcp-server/tests/test_content_loop_schema.py
+    acceptance:
+      - id: schema-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_schema.py
+      - id: five-tables-declared
+        kind: command-succeeds
+        command: bash -c 'for t in content_items comment_threads comment_messages metrics_snapshots content_notes; do grep -q "CREATE TABLE IF NOT EXISTS $t" mcp-server/mcp_server/db/database.py || exit 1; done'
+    cls: codeable
+
+  - id: "1.2"
+    kind: implement
+    role: tide-implementer
+    change: add-video-content-loop
+    needs: ["1.1"]
+    files:
+      - mcp-server/mcp_server/content_loop/__init__.py
+      - mcp-server/mcp_server/content_loop/state.py
+      - mcp-server/mcp_server/content_loop/store.py
+      - mcp-server/tests/test_content_loop_ledger.py
+    acceptance:
+      - id: ledger-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_ledger.py
+      - id: state-machine-exported
+        kind: command-succeeds
+        command: bash -c 'grep -q "CONTENT_STATUSES" mcp-server/mcp_server/content_loop/state.py && grep -q "validate_transition" mcp-server/mcp_server/content_loop/state.py && grep -q "def update_item" mcp-server/mcp_server/content_loop/store.py'
+    cls: codeable
+
+  - id: "1.3"
+    kind: implement
+    role: tide-implementer
+    change: add-video-content-loop
+    files:
+      - mcp-server/mcp_server/content_loop/adapters.py
+      - mcp-server/tests/test_content_loop_adapters.py
+      - mcp-server/tests/fixtures/comments_xiaohongshu.json
+      - mcp-server/tests/fixtures/comments_douyin.json
+      - mcp-server/tests/fixtures/metrics_xiaohongshu.json
+      - mcp-server/tests/fixtures/metrics_douyin.json
+    acceptance:
+      - id: adapter-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_adapters.py
+      - id: two-platforms-registered
+        kind: command-succeeds
+        command: bash -c 'grep -q "xiaohongshu" mcp-server/mcp_server/content_loop/adapters.py && grep -q "douyin" mcp-server/mcp_server/content_loop/adapters.py && grep -q "normalize_comments" mcp-server/mcp_server/content_loop/adapters.py && grep -q "normalize_metrics" mcp-server/mcp_server/content_loop/adapters.py'
+    cls: codeable
+
+  - id: "1.4"
+    kind: implement
+    role: tide-implementer
+    change: add-video-content-loop
+    needs: ["1.2", "1.3"]
+    files:
+      - mcp-server/mcp_server/content_loop/collect.py
+      - mcp-server/tests/test_content_loop_collect.py
+    acceptance:
+      - id: collect-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_collect.py
+      - id: upsert-and-error-semantics
+        kind: command-succeeds
+        command: bash -c 'grep -q "ON CONFLICT" mcp-server/mcp_server/content_loop/collect.py && grep -q "first_seen_at" mcp-server/mcp_server/content_loop/collect.py && grep -q "error" mcp-server/mcp_server/content_loop/collect.py'
+    cls: codeable
+
+  - id: "1.5"
+    kind: implement
+    role: tide-implementer
+    change: add-video-content-loop
+    needs: ["1.2", "1.4"]
+    files:
+      - mcp-server/mcp_server/tools/content_loop.py
+      - mcp-server/mcp_server/main.py
+      - mcp-server/tool-surface.json
+      - mcp-server/tests/test_hosted_surface.py
+      - mcp-server/tests/test_content_loop_tools.py
+    acceptance:
+      - id: tools-and-surface-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_tools.py mcp-server/tests/test_hosted_surface.py
+      - id: hosted-surface-selfcheck-ok
+        kind: command-succeeds
+        command: bash -c 'cd mcp-server && .venv/bin/python scripts/selfcheck_surface.py | grep -q "SELFCHECK OK"'
+      - id: eight-tools-registered
+        kind: command-succeeds
+        command: bash -c 'for t in content_item_create content_item_get content_item_list content_item_update engagement_collect engagement_list metrics_collect metrics_query; do grep -q "$t" mcp-server/mcp_server/tools/content_loop.py || exit 1; grep -q "$t" mcp-server/mcp_server/main.py || exit 1; done'
+    cls: codeable
+
+  - id: "2.1"
+    kind: review
+    role: tide-reviewer
+    change: add-video-content-loop
+    needs: ["1.1", "1.2", "1.3", "1.4", "1.5"]
+    files: []
+    acceptance:
+      - id: openspec-strict-zero
+        kind: command-succeeds
+        command: openspec validate add-video-content-loop --strict
+      - id: new-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_schema.py mcp-server/tests/test_content_loop_ledger.py mcp-server/tests/test_content_loop_adapters.py mcp-server/tests/test_content_loop_collect.py mcp-server/tests/test_content_loop_tools.py mcp-server/tests/test_hosted_surface.py
+      - id: spec-requirements-have-scenarios
+        kind: command-succeeds
+        command: bash -c 'for f in openspec/changes/add-video-content-loop/specs/*/spec.md; do r=$(grep -c "^### Requirement:" "$f"); s=$(grep -c "^#### Scenario:" "$f"); [ "$r" -ge 1 ] || exit 1; [ "$s" -ge "$r" ] || exit 1; done'
+      - id: full-suite-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests
+    cls: codeable
+
+  - id: "3.1"
+    kind: verify
+    role: tide-verifier
+    change: add-video-content-loop
+    needs: ["2.1"]
+    files: []
+    acceptance:
+      - id: openspec-strict-zero
+        kind: command-succeeds
+        command: openspec validate add-video-content-loop --strict
+      - id: full-suite-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests
+      - id: hosted-surface-selfcheck-ok
+        kind: command-succeeds
+        command: bash -c 'cd mcp-server && .venv/bin/python scripts/selfcheck_surface.py | grep -q "SELFCHECK OK"'
+    cls: codeable

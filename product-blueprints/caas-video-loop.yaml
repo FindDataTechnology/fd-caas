@@ -1,0 +1,329 @@
+# 产品蓝图：caas-video-loop（CaaS 视频内容飞轮）
+#
+# 这份蓝图回答「为什么做、给谁、做成什么样、明确不做什么」，并把「视频解决方案」
+# 从今天的「生成 + 分发」扩成一条首尾相接的闭环：
+#   选题情报 → 编导 → 制作/剪辑 → 审片闸 → 分发 → 评论互动 → 归因复盘 → 回喂选题
+#
+# 依据（现状断言均可在 fd-caas 仓复核）：
+# - 已有一半：mcp-server/tool-surface.json 23 个 hosted 工具（generate_*/render_*/
+#   templates_*/assets_*/registry_*/source_*/citation_*）；mcp-server/mcp_server/main.py
+#   CANONICAL_TOOLS 里另有 6 个本地 publish_* 工具；.agents/skills/fd-vaas-publish-videos/
+#   scripts/publish.mjs 覆盖 10 个视频平台，确认闸由 confirm-gate 代码强制。
+# - 台账只有半条：mcp-server/mcp_server/db/database.py 的 init_schema 里是 assets /
+#   variants / distribution / asset_history（内容是 assets.slug + metadata）；没有
+#   content_items、没有 comment_*、没有 metrics_*、没有 content_notes。
+# - 统计只到「自有资产计数」：mcp-server/mcp_server/tools/assets.py 的 assets_stats
+#   只按 assets 的 type / stage / distribution.platform 计数，没有任何互动数据。
+# - 全仓 grep 不到 comment 相关表或工具（评论互动面完全缺失）。
+# - 团队侧：fleet-packs/marketing/content-studio/pack.json 只有 1 个岗位
+#   content-producer；没有按日节奏运转的视频工作室 fleet。
+#
+# 调研锚（2026-12-25 GitHub API 实测 star，许可见「许可」列）：
+#   视频线 hyperframes ★113,597 Apache-2.0（已用作渲染面）；OpenMontage ★90,962 AGPL-3.0
+#   （只借机制不搬代码）；video-use ★32,741 MIT；video-shotcraft ★28,931 Apache-2.0；
+#   openmotion ★20,898 Apache-2.0；MoneyPrinterTurbo ★150,779 MIT；Pixelle-Video ★31,100
+#   Apache-2.0；Toonflow ★25,235 MIT；AI-Youtube-Shorts-Generator ★6,872 MIT；
+#   popost ★10,909 NOASSERTION（不搬代码）。
+#   评论/社媒线 Easel ★5,610 Apache-2.0；creatorhub ★5,529 NOASSERTION（不搬代码）；
+#   XiaohongshuSkills ★3,710 MIT；xiaohongshu-mcp ★17,921 Apache-2.0；
+#   social-media-research-skills ★10,113 MIT；Agent-Reach ★123,531 MIT；
+#   DouYin_Spider ★3,923 无 License（只借只读机制，不复制）；Douyin_TikTok_Download_API
+#   ★22,162 Apache-2.0；postiz-app ★44,475 AGPL-3.0（不搬代码）；
+#   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
+
+schema: "product-blueprint/v1"
+version: 1
+updated: 2026-12-25
+domain: caas-video-loop
+
+vision: >-
+  一条内容从「值不值得做」的选题判断，到成片、审片闸、多平台分发、评论回复、数据归因
+  与复盘，全挂在 CaaS 同一个 content_item 台账上，首尾相接、没有人工抄数的断点；
+  一支视频工作室智能体团队按日节奏自动跑完每一段，人只在审片闸与回复闸点头。
+
+problem: >-
+  现状 CaaS 只做完「生成 → 分发」这半条：有 23 个 hosted 生成工具与 10 平台的
+  publish_* 分发面（含代码强制的确认闸），但成片一发出去就断链——没有内容级对象
+  （task.json 里只有 render.output + distribution[]，data/vaas.db 只有 assets /
+  distribution），没有评论采集与回复（全仓无 comment），没有互动数据回写
+  （assets_stats 只按 type/stage/platform 计数），没有归因与复盘。同时团队只有 1 个
+  content-producer 岗位，没有按日节奏运转的编制与闸。结果：每条内容的「为什么做、
+  发出去以后怎么样、下一轮该押什么」都靠人记，闭环转不起来。
+
+outcomes:
+  - id: oc-cvl-ledger
+    text: >-
+      一条内容的全部生命周期（选题证据 → 脚本 → 分镜 → 成片 → 审片 → 确认 → 发布 →
+      互动 → 数据 → 经验）挂在同一个 content_item 对象上，带状态机，按 id 可取可查。
+  - id: oc-cvl-collect
+    text: >-
+      已发布内容在小红书 / 抖音的评论与互动数据每天自动落库（评论入 comment_threads，
+      指标入 metrics_snapshots），重复采集幂等，失败写 error 不写假 0。
+  - id: oc-cvl-feedback
+    text: >-
+      每条内容的互动数据与评论能被归因 v0 变成下一轮的选题/脚本经验（content_notes），
+      并回喂选题位；小样本只报相关、不编因果。
+  - id: oc-cvl-team
+    text: >-
+      一支固定编制的视频工作室智能体团队（7 岗 + 可选评测哨）按日节奏跑完闭环，
+      人只在审片闸与回复闸拍板。
+
+roles:
+  - id: r-operator
+    name: 运营者（人）
+    wants: >-
+      每天只看两个闸（审片闸 / 回复闸）和一张看板，就知道今天发了什么、评论回了什么、
+      下一轮该押什么题材
+  - id: r-video-fleet
+    name: 视频工作室智能体团队
+    wants: >-
+      按日节奏把选题 → 编导 → 制作/剪辑 → 审片 → 分发 → 互动 → 复盘串成一条流水线，
+      每一步的状态都落在同一个台账上
+  - id: r-audience
+    name: 观众 / 评论者
+    wants: 我在评论里问的问题被认真对待，回复是人审过的、不敷衍、不骚扰
+  - id: r-lead
+    name: 潜在客户（评论里留咨询/意向的人）
+    wants: 我留的咨询当天就被看到并接上，不用在评论区等三天
+
+out_of_scope:
+  - 不绕过平台风控与发布确认闸：不自动私信、不批量刷评、不绕验证码；发布仍走既有 fd-vaas-publish-videos 的 confirm-gate
+  - 不做第二套 social-auto-upload：分发复用现有 publish_* 面与 publish.mjs，不重写上传器
+  - 不搬运 AGPL-3.0（OpenMontage / postiz-app）与无 License / NOASSERTION（DouYin_Spider / creatorhub / popost）项目的代码，只借鉴机制
+  - 不做归因的因果推断：样本不足只报相关与置信度，不编因果
+  - 不做多租户托管的发布面 / 采集面（沿用 ADR-0004：发布面永不做多租户托管）
+  - 不做新渲染引擎：剪辑环是 EDL + ffmpeg 剪素材 + 现有 HyperFrames 做包装，不替换渲染面
+  - 不做跨平台评论爬虫农场（只采自己账号已发布内容下的评论）
+
+benchmark:
+  frontier: >-
+    2026-12 的 GitHub 生态里「做视频」与「社媒评论」两端都已各有成熟单点方案：
+    端到端短视频生成（MoneyPrinterTurbo ★150,779 / Pixelle-Video ★31,100 /
+    AI-Youtube-Shorts-Generator ★6,872）、剪辑代理（video-use ★32,741 /
+    video-shotcraft ★28,931 / OpenMontage ★90,962 / openmotion ★20,898）、
+    评论与社媒互动（Easel ★5,610 / xiaohongshu-mcp ★17,921 /
+    XiaohongshuSkills ★3,710 / social-media-research-skills ★10,113 /
+    Agent-Reach ★123,531 / postiz-app ★44,475）。
+    但没有一家把「成片 → 分发 → 评论 → 数据 → 下一轮选题」接在同一个内容对象上闭环。
+  gap: >-
+    CaaS 已有生成面（23 hosted MCP 工具）与分发面（publish_* / 10 平台 / 确认闸）
+    与素材台账（assets / distribution），但没有内容级对象（content_item）、
+    没有评论采集与回复（全仓无 comment）、没有指标回写（assets_stats 只按
+    type/stage/platform 计数）、没有归因；成片发布即断链，团队只有 1 个岗位。
+  lead_criterion: >-
+    一条真实内容 24 小时内自动走完「选题 → 成片 → 审 → 发 → 评论采集 → 数据落库 →
+    lesson 回喂下一轮选题」，全程零人工抄数；任一 content_item id 能回答
+    「这条内容现在到哪、发到哪、评论说了什么、学到了什么」。
+
+principles:
+  - 先有对象后有流程：一条内容的一切挂在 content_item 上，不另起第二套账本
+  - 采集只读先行，回复先审后发（只有白名单类别才允许自动）
+  - 归因宁报相关不编因果（每条 lesson 带 evidence 与 confidence）
+  - 复用现有 publish 面与渲染面，不造第二个上传器或渲染器
+  - 人只在闸口拍板（审片闸、回复闸、预算），其余自动
+  - 采集失败就报失败，不写 0 冒充数据
+
+anti_goals:
+  - 不做「全自动无人值守发帖机」（绕过确认闸 / 平台风控）
+  - 不做跨平台评论爬虫农场
+  - 不为凑指标造假数据
+  - 不在没有真实内容跑通闭环时宣称闭环完成
+
+user_stories:
+  - id: us-cvl-content-item-ledger
+    title: 一条内容只有一个对象：content_item 台账与状态机
+    as_a: r-operator
+    i_want: >-
+      每一条内容从选题到复盘只有一个 content_item 对象，带状态机与全生命周期字段
+      （选题证据 / 脚本 / 分镜 / 审片 / 变体 / 互动 / 经验），按 id 可取可查
+    so_that: >-
+      选题、制作、分发、评论、数据、经验不再散在 task.json、vaas.db 和人脑里
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-ledger-1
+        given: 一个空 VAAS 数据库（VAAS_DB_PATH 指向临时文件），init_schema 已跑过
+        when: >-
+          调 content_item_create 建一条内容，再用 content_item_update 依次推进状态
+          idea→scripted→produced→reviewed→confirmed→publishing→published→engaging→analyzed→learned
+        then: >-
+          每一步 content_item_get 返回的 status 与传入一致；非法跃迁（如 idea→published）
+          被拒绝，报错文本包含当前状态与允许的下一状态
+      - id: acc-cvl-ledger-2
+        given: 一条 content_item 的 slug 与 assets 表一条同 slug 资产，distribution 表有该资产的小红书/抖音两行
+        when: 调 content_item_get（按 id 或 slug）
+        then: 返回体里的 distributions 列表包含这两条分发（platform / url / status）
+      - id: acc-cvl-ledger-3
+        given: 一个旧版 vaas.db（只有 assets / distribution，没有 content_items 等表，且已有 assets 行）
+        when: 对它调 init_schema 两次
+        then: 5 张新表（content_items / comment_threads / comment_messages / metrics_snapshots / content_notes）被幂等创建，既有 assets / distribution 行一行不少
+    links:
+      changes: [add-video-content-loop]
+      repos: [fd-caas]
+
+  - id: us-cvl-engagement-collect
+    title: 评论采集（只读）：把已发布内容的评论拉回统一台账
+    as_a: r-video-fleet
+    i_want: >-
+      每天把已发布内容在小红书 / 抖音的评论与二级回复拉回来，归一成统一结构写进
+      comment_threads，重复采集不重复入账
+    so_that: 评论不再靠人肉刷 App，回复队列与归因读的是同一份数据
+    status: ready
+    roles: [r-video-fleet, r-audience]
+    acceptance:
+      - id: acc-cvl-engagement-1
+        given: 一条 content_item 与一份按小红书评论接口返回形状构造的 payload（含一级评论与 sub_comments 二级回复）
+        when: 调 engagement_collect(content_item_id, platform="xiaohongshu", raw=<payload>)
+        then: >-
+          comment_threads 出现对应的行（platform_comment_id / parent_id / author / text /
+          first_seen_at / last_seen_at），二级回复的 parent_id 指向其一级评论的 platform_comment_id；
+          同一 payload 再调一次 engagement_collect，新增 0 行、总数不变
+      - id: acc-cvl-engagement-2
+        given: 一份缺关键字段的垃圾 payload（如 {} 或元素无 id）
+        when: 调 engagement_collect
+        then: 返回结构化失败（ok=false，带 error 与缺失字段名），comment_threads 一行都不写
+      - id: acc-cvl-engagement-3
+        given: 平台参数为一个未注册平台（如 "kuaishou"）
+        when: 调 engagement_collect
+        then: 返回 ok=false 的 unknown_platform 错误并列出当前可用平台（至少含 xiaohongshu、douyin）
+    links:
+      changes: [add-video-content-loop]
+      repos: [fd-caas]
+
+  - id: us-cvl-metrics-snapshot
+    title: 指标快照：每天把已发布内容的互动数字落库并可查
+    as_a: r-video-fleet
+    i_want: >-
+      每天把每条已发布内容在各平台的互动数字（播放 / 点赞 / 评论 / 收藏 / 转发）
+      按天快照入库，并能按内容与时间窗查询
+    so_that: 归因有可算的数据，不用去平台后台抄
+    status: ready
+    roles: [r-video-fleet, r-operator]
+    acceptance:
+      - id: acc-cvl-metrics-1
+        given: 一条已发布的 content_item 与一份小红书数据 payload
+        when: 调 metrics_collect(content_item_id, platform="xiaohongshu", raw=<payload>)
+        then: >-
+          metrics_snapshots 追加一行（content_item_id / platform / fetched_at / source /
+          payload），payload.metrics 含 views / likes / comments / collects / shares；
+          metrics_query(content_item_id) 能返回该条快照序列
+      - id: acc-cvl-metrics-2
+        given: 一份采集失败的 payload（status=error 或数字字段缺失）
+        when: 调 metrics_collect
+        then: 写一行 payload.status="error"、payload.metrics=null 的快照，不写 0；metrics_query 返回该行的 error 原因
+      - id: acc-cvl-metrics-3
+        given: 同一 content_item、同一平台、同一天
+        when: 用不同数字的 payload 连续调两次 metrics_collect
+        then: 当天只保留一行快照（upsert），metrics_query 返回的 views 是第二次的值
+    links:
+      changes: [add-video-content-loop]
+      repos: [fd-caas]
+
+  - id: us-cvl-lessons-feedback
+    title: 归因 v0：把数据与评论变成回喂选题的 lessons
+    as_a: r-video-fleet
+    i_want: >-
+      看到上一轮从数据与评论里提炼的 lessons（什么题材 / 钩子 / 平台有效），
+      并能在下一次选题时按类型读回来
+    so_that: 选题不是拍脑袋，上一轮的证据真的进入了下一轮
+    status: draft
+    roles: [r-video-fleet, r-operator]
+    acceptance:
+      - id: acc-cvl-lessons-1
+        given: 至少 3 条已发布 content_item 各自有 ≥2 天的 metrics_snapshots 与若干评论
+        when: 跑归因 v0（把快照与评论聚合成 content_notes kind=lesson）
+        then: >-
+          写出 content_notes（kind=lesson，带 evidence 与 confidence，样本量写在 note 里），
+          文案明确标注「相关（小样本，非因果）」
+      - id: acc-cvl-lessons-2
+        given: 样本不足（只有 1 条已发布内容有快照）
+        when: 跑归因 v0
+        then: 不产出 lesson，返回 insufficient_sample 的说明，不伪造结论
+
+  - id: us-cvl-review-gate
+    title: 审片闸：reviewed 之前不得进入发布确认清单
+    as_a: r-operator
+    i_want: >-
+      成片在审片闸被检查（素材版权 / 字幕 / 事实断言 / 平台合规）并落结论到
+      content_item.review，只有通过（passed）的内容才允许进入分发
+    so_that: 不会把有问题的片子发出去
+    status: draft
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-review-1
+        given: 一条 content_item 的 status=produced
+        when: 审片位写 review.passed=true 并把状态推进到 reviewed；另取一条 produced 的写 passed=false
+        then: 前者状态成为 reviewed 且 review 结论可读；后者保持 produced 并记录 issues
+      - id: acc-cvl-review-2
+        given: 一条 content_item 的 status 不是 reviewed 或之后
+        when: 尝试登记其分发（publish_record 或分发登记工具）
+        then: 被拒绝，错误信息包含当前状态与「需先过审片闸」
+
+  - id: us-cvl-reply-policy
+    title: 评论回复：先审后发，白名单类别才允许自动
+    as_a: r-operator
+    i_want: >-
+      评论回复默认先审后发：草稿生成后进审核队列，只有白名单类别才自动回复；
+      spam 与负面永不自动回，高意向咨询升级给人
+    so_that: 不闯祸（不冒犯用户、不被判定为机器刷评），又不漏掉真实咨询
+    status: draft
+    roles: [r-operator, r-audience, r-lead]
+    acceptance:
+      - id: acc-cvl-reply-1
+        given: 评论里有咨询类（category=consult）与垃圾类（category=spam）各一条，reply-policy 的 auto_ok_categories 为空
+        when: 调回复草稿与发送路径
+        then: 两条都进审核队列（待人确认）而不自动发送；spam 被标 never_reply
+      - id: acc-cvl-reply-2
+        given: reply-policy 的 rate_limit.per_hour=10，且本小时已发送 10 条
+        when: 再调一次回复发送
+        then: 被限流拒绝（reason=rate_limit），不发请求且留审计行
+
+  - id: us-cvl-edit-edl
+    title: 剪辑环：EDL JSON 契约 + ffmpeg 剪素材（包装仍走 HyperFrames）
+    as_a: r-video-fleet
+    i_want: >-
+      把原始素材按脚本剪成镜头卡序列：编辑决定表（EDL）可读可复现，ffmpeg 按它出片，
+      字幕/调色/BGM 的参数都写在 EDL 里
+    so_that: 剪辑可以自动跑、可复现、可审，不靠人工拖时间线
+    status: draft
+    roles: [r-video-fleet]
+    acceptance:
+      - id: acc-cvl-edit-1
+        given: 一个带若干静音段与口癖的逐字稿与一段源视频
+        when: 调 edit_plan 得到 EDL，再调 edit_render 按 EDL 出片
+        then: >-
+          EDL 的 cuts 列出了保留/删除区间（带 reason），成片时长等于保留区间总长（±0.2s），
+          每个切点有 checks 自检记录
+      - id: acc-cvl-edit-2
+        given: 同一 EDL 再渲染一次
+        when: 对比两次输出的时长与切点
+        then: 两次结果一致（可复现）
+
+  - id: us-cvl-fleet-cadence
+    title: 视频工作室智能体团队：7 岗按日节奏自动交接
+    as_a: r-operator
+    i_want: >-
+      一支 7 岗（选题/编导/制作/审片/分发/互动/归因）的智能体团队按错峰的日节奏
+      自动交接，每岗有 KPI slot、闸位权限与异常判据
+    so_that: 人不需要盯每一步，只在闸口拍板
+    status: draft
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-fleet-1
+        given: fleet-packs 里 video-studio-fleet 模板与 cast 配置
+        when: 校验模板（validate_manifest）并 cast 到 fleet 运行面
+        then: >-
+          7 个 members 与 orchestration 边（scout→writer→producer→reviewer→publisher→
+          engager→analyst→scout）齐全，gate_roles 只有 video-reviewer，cron 相邻 ≥30 分钟
+      - id: acc-cvl-fleet-2
+        given: 已 cast 的团队连续跑过一个日周期
+        when: 读 board 与 KPI slots
+        then: 当日 8 个 KPI slot 有真实计数（无数据时显示「无数据」而不是 0）
+
+history:
+  - version: 1
+    date: 2026-12-25
+    note: >-
+      首版：用户 2026-12-25 拍板五项决策（评论先审后发+白名单自动 / 首批小红书+抖音 /
+      新建 video-studio-fleet 7 岗 / 剪辑环双轨 EDL+ffmpeg+HyperFrames 包装 /
+      P0 先做评论采集+数据采集+台账+归因 v0）后落盘「视频内容飞轮」蓝图。
