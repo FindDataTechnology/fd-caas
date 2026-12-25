@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 4
+version: 5
 updated: 2026-12-25
 domain: caas-video-loop
 
@@ -288,7 +288,7 @@ user_stories:
       评论回复默认先审后发：草稿生成后进审核队列，只有白名单类别才自动回复；
       spam 与负面永不自动回，高意向咨询升级给人
     so_that: 不闯祸（不冒犯用户、不被判定为机器刷评），又不漏掉真实咨询
-    status: draft
+    status: ready
     roles: [r-operator, r-audience, r-lead]
     acceptance:
       - id: acc-cvl-reply-1
@@ -299,6 +299,9 @@ user_stories:
         given: reply-policy 的 rate_limit.per_hour=10，且本小时已发送 10 条
         when: 再调一次回复发送
         then: 被限流拒绝（reason=rate_limit），不发请求且留审计行
+    links:
+      changes: [add-video-reply-gate]
+      repos: [fd-caas]
 
   - id: us-cvl-edit-edl
     title: 剪辑环：EDL JSON 契约 + ffmpeg 剪素材（包装仍走 HyperFrames）
@@ -370,3 +373,10 @@ history:
       us-cvl-edit-edl 由 draft 升 ready 并挂 change add-video-edit-loop（M5 剪辑环：词级逐字稿 →
       EDL JSON（cuts 带 reason / captions / grade / audio.fade_ms）→ edit_render 按 keep 区间
       ffmpeg trim+concat 出片，30ms 音频淡入淡出，逐切点 checks 自检 + 时长偏差 ≤0.2s，同 EDL 可复现）。
+  - version: 5
+    date: 2026-12-25
+    note: >-
+      us-cvl-reply-policy 由 draft 升 ready 并挂 change add-video-reply-gate（M6 回复闸：reply-policy.json
+      策略 + engagement_classify 归类 → engagement_draft 先审后发进审核队列（never_reply / pending_review）→
+      engagement_reply 审批 → 静音时段 → 限流（per_hour）→ 可注入 transport → reply_log 全量审计；
+      engagement_record 记录已回/忽略/升级）。
