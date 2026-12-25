@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 7
+version: 8
 updated: 2026-12-25
 domain: caas-video-loop
 
@@ -379,6 +379,34 @@ user_stories:
       changes: [add-video-operator-inbox]
       repos: [fd-caas]
 
+  - id: us-cvl-loop-replay
+    title: 闭环回放：任一 content_item 一屏回答「这条走到哪、发到哪、评论说了什么、学到了什么」
+    as_a: r-operator
+    i_want: >-
+      给一个 content_item 的 id 或 slug，按时间顺序拿到这条内容的全链事件（立项 → 审片 → 分发 → 评论 →
+      回复 → 指标快照 → 复盘 note）与各段计数
+    so_that: 复盘时不用分别翻 content_item_get / engagement_list / metrics_query / lessons_list 再自己对时间线
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-replay-1
+        given: >-
+          一条走到 published 的 content_item，带 1 条审片通过结论、1 条分发、2 条评论线程、
+          2 条 out 回复（1 草稿 1 已发）、1 条指标快照、1 条 lesson
+        when: 调 content_item_timeline（item id 与 slug 各一次）
+        then: >-
+          两次都返回同一条 item；events 按时间升序含 created / review / distribution / comment / reply /
+          metrics / note 七类；counts 为 events=全部、comments=2、replies=2、distributions=1、metrics=1、notes=1
+      - id: acc-cvl-replay-2
+        given: 一条停在 idea 的 content_item（无审片、分发、评论、指标、note），以及一个不存在的 id
+        when: 分别调 content_item_timeline
+        then: >-
+          前者 ok=true、events 只有 1 条 created、counts 其余各段全 0、truncated=false；
+          后者 ok=false、error="not_found"
+    links:
+      changes: [add-video-loop-replay]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -424,3 +452,9 @@ history:
       新增 ready 故事 us-cvl-operator-inbox（闸口待办读面：inbox_list 只读聚合）并挂 change
       add-video-operator-inbox（M8：review=produced / confirm=reviewed / reply=pending_review 带未发草稿 /
       escalated=escalated 四组 + 全量 counts + limit；空台账全 0 不抛错；不写任何表）。
+  - version: 8
+    date: 2026-12-25
+    note: >-
+      新增 ready 故事 us-cvl-loop-replay（闭环回放面：content_item_timeline 只读聚合）并挂 change
+      add-video-loop-replay（M9：item + 七类事件 created/review/distribution/comment/reply/metrics/note
+      按时间升序 + 全量 counts + limit 截断 truncated；未知 id → not_found；空链只有 created、各段全 0）。

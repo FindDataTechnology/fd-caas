@@ -1,0 +1,18 @@
+# add-video-loop-replay 的故事场景证据声明（openspec: story-evidence-binding）。
+#
+# 覆盖 caas-video-loop v8 的 ready 故事 us-cvl-loop-replay 的全部 2 个场景（全场景覆盖律）：
+# acc-cvl-replay-1 / acc-cvl-replay-2 均由本 change 的探针
+# mcp-server/scripts/story_probe_loop_replay.py（卡 1.3）承接：
+# 临时 VAAS_DB_PATH → init_schema → 走真实工具路径造全链 item（review_submit / publish_record /
+# engagement_collect / engagement_draft / engagement_reply(假 transport) / metrics_collect /
+# SQL 插 content_notes lesson）→ content_item_timeline(id) 与 (slug) 断言七类事件与 counts →
+# 空链只有 created 全 0 + 未知 id not_found → exit 0/1。
+scenarios:
+  - story: us-cvl-loop-replay
+    scenario: acc-cvl-replay-1
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_loop_replay.py acc-cvl-replay-1
+  - story: us-cvl-loop-replay
+    scenario: acc-cvl-replay-2
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_loop_replay.py acc-cvl-replay-2
