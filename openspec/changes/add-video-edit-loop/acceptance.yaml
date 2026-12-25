@@ -1,0 +1,16 @@
+# add-video-edit-loop 的故事场景证据声明（openspec: story-evidence-binding）。
+#
+# 覆盖 caas-video-loop v4 的 ready 故事 us-cvl-edit-edl 的全部 2 个场景（全场景覆盖律）：
+# acc-cvl-edit-1 / acc-cvl-edit-2 均由本 change 的探针
+# mcp-server/scripts/story_probe_edit_loop.py（卡 1.3）承接：
+# 临时目录内用 ffmpeg lavfi 合成 6s 测试源 → edit_plan 出 EDL → edit_render 出片 →
+# 断言 cuts reason / 成片时长 ±0.2s / 逐切点 checks / 二次渲染一致 → exit 0/1。
+scenarios:
+  - story: us-cvl-edit-edl
+    scenario: acc-cvl-edit-1
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_edit_loop.py acc-cvl-edit-1
+  - story: us-cvl-edit-edl
+    scenario: acc-cvl-edit-2
+    kind: command-succeeds
+    command: mcp-server/.venv/bin/python mcp-server/scripts/story_probe_edit_loop.py acc-cvl-edit-2

@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 3
+version: 4
 updated: 2026-12-25
 domain: caas-video-loop
 
@@ -307,7 +307,7 @@ user_stories:
       把原始素材按脚本剪成镜头卡序列：编辑决定表（EDL）可读可复现，ffmpeg 按它出片，
       字幕/调色/BGM 的参数都写在 EDL 里
     so_that: 剪辑可以自动跑、可复现、可审，不靠人工拖时间线
-    status: draft
+    status: ready
     roles: [r-video-fleet]
     acceptance:
       - id: acc-cvl-edit-1
@@ -320,6 +320,9 @@ user_stories:
         given: 同一 EDL 再渲染一次
         when: 对比两次输出的时长与切点
         then: 两次结果一致（可复现）
+    links:
+      changes: [add-video-edit-loop]
+      repos: [fd-caas]
 
   - id: us-cvl-fleet-cadence
     title: 视频工作室智能体团队：7 岗按日节奏自动交接
@@ -361,3 +364,9 @@ history:
       两个 ready 故事 us-cvl-engagement-collect / us-cvl-metrics-snapshot 挂 change
       add-video-engagement-fetch（M4：小红书/抖音真实抓取，env-gated + 复用 fd-vaas-login 登录态 +
       可注入 transport；新增 3 条 acceptance：acc-cvl-engagement-4/5、acc-cvl-metrics-4）。
+  - version: 4
+    date: 2026-12-25
+    note: >-
+      us-cvl-edit-edl 由 draft 升 ready 并挂 change add-video-edit-loop（M5 剪辑环：词级逐字稿 →
+      EDL JSON（cuts 带 reason / captions / grade / audio.fade_ms）→ edit_render 按 keep 区间
+      ffmpeg trim+concat 出片，30ms 音频淡入淡出，逐切点 checks 自检 + 时长偏差 ≤0.2s，同 EDL 可复现）。
