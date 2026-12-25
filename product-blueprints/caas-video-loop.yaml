@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 9
+version: 10
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -415,6 +415,69 @@ user_stories:
       changes: [add-video-loop-replay]
       repos: [fd-caas]
 
+  - id: us-cvl-metrics-system
+    title: 指标体系：四层指标字典 + 派生效果指标 + 基线与阈值 + 周复盘
+    as_a: r-operator
+    i_want: >-
+      一份机器可读的指标字典（产出 / 质量 / 效果 / 闭环 四层：每个指标写清定义公式、单位、粒度、窗口、
+      来源表、归属岗位、极性与阈值策略），能算派生效果指标（互动率等五项），能按 28 天滚动基线判断
+      好坏（基线不足只记不判），并每周出一份复盘数
+    so_that: >-
+      每轮迭代对照同一套口径与基线看「哪里变好、哪里变差、下轮改什么」，换人换平台口径也不漂
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-metricsys-1
+        given: 空库（init_schema 已跑过）
+        when: 调 metric_dictionary()
+        then: >-
+          返回 {version, layers, metrics}；layers 恰为 output / quality / effect / loop 四层（顺序固定）；
+          metrics 恰 24 条，每条含 key / name / layer / definition / unit / grain / window / sources / owner /
+          polarity / threshold_policy；key 全局唯一；9 个产出槽位（topics_picked / scripts_done /
+          clips_rendered / issues_caught / distributions_done / replies_sent / leads_found /
+          metrics_collected / lessons_distilled）全在 output 层；effect 层的 engagement_rate.definition
+          写明公式「(likes + comments + collects + shares) / views」
+      - id: acc-cvl-metricsys-2
+        given: "一份 canonical 效果数字 {views: 1000, likes: 100, comments: 20, collects: 30, shares: 10}"
+        when: 调 derive_effect_metrics(metrics)
+        then: >-
+          返回五项基础值 + 五个派生率：engagement_rate==0.16、like_rate==0.1、comment_rate==0.02、
+          collect_rate==0.03、share_rate==0.01（均 round 到 4 位小数）；views==0 时五个率全为 None
+          （不除零）；缺键 / bool / 非数字 / 负数 → 抛 ValueError("invalid_metrics")
+      - id: acc-cvl-metricsys-3
+        given: engagement_rate（baseline_band 策略、极性 higher）、baseline_median=0.10、baseline_days=30
+        when: >-
+          依次以 value=0.10 / 0.05 / 0.30 调 evaluate_metric("engagement_rate", value,
+          baseline_median=0.10, baseline_days=30)，再以 baseline_days=10 调一次；以及调
+          evidence_coverage=0.5、topics_picked=3、一个不存在的指标
+        then: >-
+          0.10 → state=="healthy"（band [0.07, 0.13]）；0.05 → state=="alert"（低于下界）；
+          0.30 → state=="above_baseline"（高于上界）；baseline_days=10 → state=="no_baseline"
+          （不足 28 天只记不判）；evidence_coverage=0.5 → "alert"（低于 floor 1.0）；
+          topics_picked=3 → "no_policy"（record_only）；未知指标 → ValueError("unknown_metric")
+      - id: acc-cvl-metricsys-4
+        given: >-
+          9 个产出槽位源表各有命中 2026-12-28..2027-01-03（CST 自然周周一至周日）的行；
+          metrics_snapshots 有 ≥2 条 ok 快照（xiaohongshu views=1000/likes=100/comments=20/collects=30/
+          shares=10，另一条 douyin）与 1 条 error 快照
+        when: 调 metrics_weekly_review(anchor="2026-12-30")；空库再调一次
+        then: >-
+          前者 ok=true、week_start=="2026-12-28"、week_end=="2027-01-03"、output.slots 9 条为整周 7 天合计
+          （与按周窗口直接计数一致）；effect.platforms.xiaohongshu.items==1 且
+          engagement_rate_median==0.16；quality 含 evidence_coverage / review_pass_rate /
+          snapshot_ok_rate；loop 含 snapshot_coverage / lessons_active；evaluations 里 engagement_rate 因
+          无 28 天基线 state=="no_baseline"；空库返回 output.slots 九槽全 status=="no_data"、
+          display=="无数据"、effect.platforms=={}、quality / loop 全 None，不抛错
+      - id: acc-cvl-metricsys-5
+        given: 同一批数据，将锚点换到下一自然周
+        when: 调 metrics_weekly_review(anchor="2027-01-06") 与 metrics_weekly_review(anchor="bad-day")
+        then: >-
+          第二周 week_start=="2027-01-04"、week_end=="2027-01-10"，与第一周（12-28..01-03）窗口互不重叠；
+          第一周数据不计入第二周、次周数据不计入第一周；非法锚点 → ok=false、error=="invalid_day"
+    links:
+      changes: [add-video-metrics-system]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -473,3 +536,11 @@ history:
       video-studio-roles（`RrFgtQunCVzOemf4np5AWQ` v1）与 video-studio-fleet（`C6OQ8iJdICGH9dC9uBv0EQ` v1）
       已上架铸得 packId；验收对齐实况：handoff 边为 analyst→scout→writer→producer→reviewer→publisher→engager
       六条，KPI slot 共 9 个（topic/script/clip/issue/distribution/reply/lead/metrics/lesson）。
+  - version: 10
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-metrics-system（指标体系）并挂 change add-video-metrics-system（M11：四层
+      24 指标字典 metric_dictionary + 派生效果指标 derive_effect_metrics（互动率等 5 率，views=0 不除零）+
+      28 天基线带与阈值判定 evaluate_metric（healthy / alert / above_baseline / below_baseline /
+      no_baseline / no_policy / no_value）+ 自然周复盘 metrics_weekly_review（九槽周合计、每平台互动率
+      中位数与基线、质量三率与闭环两指标）；只读无新表；本地 stdio 工具 53 → 55）。
