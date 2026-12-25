@@ -114,7 +114,9 @@
         "lessons_derive",
         "lessons_list",
         "edit_plan",
-        "edit_render"
+        "edit_render",
+        "fleet_cadence_contract",
+        "fleet_cadence_board"
       ],
       "notes": "视频内容闭环本地工具面（add-video-content-loop）：内容台账读写 + 评论/指标采集落库；仅本地 stdio 面（采集依赖平台登录态与本地库），hosted 不注册。"
     }
@@ -168,7 +170,9 @@
       "lessons_derive",
       "lessons_list",
       "edit_plan",
-      "edit_render"
+      "edit_render",
+      "fleet_cadence_contract",
+      "fleet_cadence_board"
     ],
     "note": "以现网 hosted 运行时 23 工具为准；hosted 面==commercial 面（publish_* 六件与 content-loop 10 件为 internal，hosted 运行时不注册，故不在内）。citation_* 四件全 commercial。reference_clips_check 仅本地/stdio 维护面。"
   }

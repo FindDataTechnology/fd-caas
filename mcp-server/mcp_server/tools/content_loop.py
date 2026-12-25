@@ -10,7 +10,7 @@ from typing import Optional
 
 from ..db import database
 
-from ..content_loop import attribution, collect, fetchers, inbox, replay, reply, review, store
+from ..content_loop import attribution, cadence, collect, fetchers, inbox, replay, reply, review, store
 from ..content_loop import metrics as metrics_core
 from ..content_loop.fetchers import FetchError
 from ..content_loop.reply import ReplyError
@@ -543,3 +543,23 @@ def lessons_list(content_item_id: Optional[str] = None, valid_only: bool = True,
         )
     finally:
         conn.close()
+
+
+# ─── M10 add-video-fleet-cadence：舰队日节奏面（2 工具，只读） ────────────────
+
+
+def fleet_cadence_contract() -> dict:
+    """复核视频工作室舰队契约（7 岗 / 6 handoff / 唯一闸位 video-reviewer / 9 KPI slot /
+    cron 错峰 ≥30min / 上架冻结 packId）。只读。"""
+    return {"ok": True, **cadence.validate_cadence_contract()}
+
+
+def fleet_cadence_board(day: Optional[str] = None) -> dict:
+    """按自然日（Asia/Shanghai）读 9 个 KPI slot 的真实计数；源表整个为空时显示「无数据」而不是 0。只读。"""
+    try:
+        return {"ok": True, **cadence.build_cadence_board(day=day)}
+    except ValueError as exc:
+        code = str(exc)
+        if code not in ("invalid_day", "invalid_now"):
+            raise
+        return {"ok": False, "error": code}

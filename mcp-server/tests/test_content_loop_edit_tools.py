@@ -1,6 +1,7 @@
 """M5 add-video-edit-loop（工具层）：edit_plan / edit_render + 注册面 + 真 ffmpeg 回写 checks。"""
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -92,7 +93,8 @@ def test_edit_tools_registered():
         assert name in grp["tools"]
         assert name in surface["rules"]["internal_tools"]
     hosted = (MCP_DIR / "tests" / "test_hosted_surface.py").read_text(encoding="utf-8")
-    assert 'test_stdio_surface_is_53_exact' in hosted
+    # 计数断言随工具面演进而变（M10 后为 55）；这里只要求该精确计数用例存在
+    assert re.search(r"def test_stdio_surface_is_\d+_exact", hosted)
     assert '"edit_plan"' in hosted and '"edit_render"' in hosted
 
 

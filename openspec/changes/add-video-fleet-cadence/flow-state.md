@@ -44,3 +44,16 @@ decision_program: >-
     ① publish tool-gate 的 live probe 对 registry 派生端点带服务 bearer（新网关 fd-mcp-gateway 兼容行
     tool_list=null 且公网 MCP 401）；② facet-kernel index.js 去掉重复 capabilityAttribution 导出。
   - fleet-packs 分支 drive/add-video-studio-fleet @ 2124b26（README 两行回填 packId + 铸出 fleet manifest）。
+
+## 实现落盘台账（2026-12-26）
+
+- 实现 worktree: `/Users/chengsishi/finddata/fd-caas-drive-add-video-content-loop-impl-wt`
+  （branch `drive/add-video-content-loop-impl`；M10 落在这里，不另开 worktree）。
+- 状态：**实现已落盘、待审/待合入**（用户「全部做」→ 本 worktree 直接实现 1.1–1.3；未启用 Tide 泵）。
+- 落盘：`content_loop/cadence.py`（上架冻结契约镜像 + `validate_cadence_contract` + `normalize_day` +
+  `build_cadence_board` 9 槽日计数）；`tools/content_loop.py` 新增 `fleet_cadence_contract()` /
+  `fleet_cadence_board()`；`main.py` + `tool-surface.json` 登记（stdio 55 / content-loop 25 / hosted 23）；
+  `tests/test_content_loop_cadence.py`、`tests/test_content_loop_cadence_tool.py`、
+  `scripts/story_probe_fleet_cadence.py`。
+- 判据实跑：见 tasks.md 实现备注（新测试 17 + 6 passed；2 个 PROBE OK；selfcheck OK；openspec strict valid；
+  蓝图机检 strict 通过；全量 1018 passed, 25 skipped）。
