@@ -222,3 +222,232 @@ MCP 服务器 SHALL 支持托管 HTTP 模式（流式 HTTP 传输），供謙面
 - **WHEN** 用户需要选题或写作结构
 - **THEN** 由技能在对话中提供
 - **AND** 工具清单中不存在对应的编排工具
+
+### Requirement: 内容闭环本地工具面
+
+系统 SHALL 在本地 stdio 工具面注册 8 个内容闭环工具：`content_item_create`、`content_item_get`、
+`content_item_list`、`content_item_update`、`engagement_collect`、`engagement_list`、
+`metrics_collect`、`metrics_query`。这 8 个工具 MUST 仅本地可用：hosted 形态（`VAAS_HOSTED=1`）
+MUST NOT 注册它们，hosted 工具面 MUST 保持 23 个不变。`mcp-server/tool-surface.json` MUST 把
+它们登记为 `internal` 级别的新组（`content-loop`）。
+
+#### Scenario: 本地 stdio 工具面多出 8 个内容闭环工具
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含上述 8 个工具，stdio 工具总数为 38（23 hosted + 6 publish + 1 维护 + 8 content-loop）
+
+#### Scenario: 托管形态不暴露内容闭环工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含上述 8 个工具中的任何一个
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
+
+### Requirement: 抓取工具面（本地）
+
+系统 SHALL 在本地 stdio 工具面新增 2 个抓取工具：`engagement_fetch`、`metrics_fetch`。
+这 2 个工具 MUST 仅本地可用：hosted 形态（`VAAS_HOSTED=1`）MUST NOT 注册它们，hosted 工具面
+MUST 保持 23 个不变。`mcp-server/tool-surface.json` 的 `content-loop`（level=internal）组 MUST
+登记它们。本地 stdio 工具面总数 MUST 从 40 增至 42。
+
+#### Scenario: 本地 stdio 工具面多出 2 个抓取工具
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含 `engagement_fetch` 与 `metrics_fetch`，stdio 工具总数为 42
+  （23 hosted + 6 publish + 1 维护 + 8 content-loop + 2 lessons + 2 fetch）
+
+#### Scenario: 托管形态不暴露抓取工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含 `engagement_fetch` / `metrics_fetch`
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
+
+### Requirement: 归因工具面（本地）
+
+系统 SHALL 在本地 stdio 工具面新增 2 个归因工具：`lessons_derive`、`lessons_list`。
+这 2 个工具 MUST 仅本地可用：hosted 形态（`VAAS_HOSTED=1`）MUST NOT 注册它们，hosted 工具面
+MUST 保持 23 个不变。`mcp-server/tool-surface.json` 的 `content-loop`（level=internal）组 MUST
+登记它们。本地 stdio 工具面总数 MUST 从 38 增至 40。
+
+#### Scenario: 本地 stdio 工具面多出 2 个归因工具
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含 `lessons_derive` 与 `lessons_list`，stdio 工具总数为 40
+  （23 hosted + 6 publish + 1 维护 + 8 content-loop + 2 lessons）
+
+#### Scenario: 托管形态不暴露归因工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含 `lessons_derive` / `lessons_list`
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
+
+### Requirement: 剪辑工具面（本地）
+
+系统 SHALL 在本地 stdio 工具面新增 2 个剪辑工具：`edit_plan`、`edit_render`。这 2 个工具 MUST
+仅本地可用：hosted 形态（`VAAS_HOSTED=1`）MUST NOT 注册它们，hosted 工具面 MUST 保持 23 个不变。
+`mcp-server/tool-surface.json` 的 `content-loop`（level=internal）组 MUST 登记它们。
+本地 stdio 工具面总数 MUST 从 42 增至 44。
+
+#### Scenario: 本地 stdio 工具面多出 2 个剪辑工具
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含 `edit_plan` 与 `edit_render`，stdio 工具总数为 44
+  （23 hosted + 6 publish + 1 维护 + 8 content-loop + 2 lessons + 2 fetch + 2 edit）
+
+#### Scenario: 托管形态不暴露剪辑工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含 `edit_plan` / `edit_render`
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
+
+### Requirement: 回复闸工具面（本地）
+
+系统 SHALL 在本地 stdio 工具面新增 4 个回复闸工具：`engagement_classify`、`engagement_draft`、
+`engagement_reply`、`engagement_record`。这 4 个工具 MUST 仅本地可用：hosted 形态
+（`VAAS_HOSTED=1`）MUST NOT 注册它们，hosted 工具面 MUST 保持 23 个不变。
+`mcp-server/tool-surface.json` 的 `content-loop`（level=internal）组 MUST 登记它们。
+本地 stdio 工具面总数 MUST 从 44 增至 48。
+
+#### Scenario: 本地 stdio 工具面多出 4 个回复闸工具
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含 `engagement_classify`、`engagement_draft`、`engagement_reply`、`engagement_record`，
+  stdio 工具总数为 48（23 hosted + 6 publish + 1 维护 + 8 content-loop + 2 lessons + 2 fetch + 2 edit + 4 reply）
+
+#### Scenario: 托管形态不暴露回复闸工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含这 4 个工具中的任何一个
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
+
+### Requirement: 审片闸工具面（本地）
+
+系统 SHALL 在本地 stdio 工具面新增 1 个审片闸工具：`review_submit`。该工具 MUST 仅本地可用：hosted 形态
+（`VAAS_HOSTED=1`）MUST NOT 注册它，hosted 工具面 MUST 保持 23 个不变。`mcp-server/tool-surface.json` 的
+`content-loop`（level=internal）组 MUST 登记它。本地 stdio 工具面总数 MUST 从 48 增至 49。
+
+#### Scenario: 本地 stdio 工具面多出 review_submit
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含 `review_submit`，stdio 工具总数为 49
+  （23 hosted + 6 publish + 1 维护 + 8 content-loop + 2 lessons + 2 fetch + 2 edit + 4 reply + 1 review）
+
+#### Scenario: 托管形态不暴露审片闸工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含 `review_submit`
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
+
+### Requirement: 闸口待办工具面（本地）
+
+系统 SHALL 在本地 stdio 工具面新增 1 个闸口待办工具：`inbox_list`。该工具 MUST 仅本地可用：hosted 形态
+（`VAAS_HOSTED=1`）MUST NOT 注册它，hosted 工具面 MUST 保持 23 个不变。`mcp-server/tool-surface.json` 的
+`content-loop`（level=internal）组 MUST 登记它。本地 stdio 工具面总数 MUST 从 49 增至 50。
+
+#### Scenario: 本地 stdio 工具面多出 inbox_list
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含 `inbox_list`，stdio 工具总数为 50
+  （23 hosted + 6 publish + 1 维护 + 8 content-loop + 2 lessons + 2 fetch + 2 edit + 4 reply + 1 review + 1 inbox）
+
+#### Scenario: 托管形态不暴露闸口待办工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含 `inbox_list`
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
+
+### Requirement: 闭环回放工具面（本地）
+
+系统 SHALL 在本地 stdio 工具面新增 1 个回放工具：`content_item_timeline`。该工具 MUST 仅本地可用：hosted
+形态（`VAAS_HOSTED=1`）MUST NOT 注册它，hosted 工具面 MUST 保持 23 个不变。`mcp-server/tool-surface.json`
+的 `content-loop`（level=internal）组 MUST 登记它。本地 stdio 工具面总数 MUST 从 50 增至 51。
+
+#### Scenario: 本地 stdio 工具面多出 content_item_timeline
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含 `content_item_timeline`，stdio 工具总数为 51
+  （23 hosted + 6 publish + 1 维护 + 8 content-loop + 2 lessons + 2 fetch + 2 edit + 4 reply + 1 review + 1 inbox + 1 replay）
+
+#### Scenario: 托管形态不暴露回放工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含 `content_item_timeline`
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
+
+### Requirement: 舰队节奏工具面（本地）
+
+系统 SHALL 在本地 stdio 工具面新增 2 个只读工具：`fleet_cadence_contract` 与 `fleet_cadence_board`。
+两个工具 MUST 仅本地可用：hosted 形态（`VAAS_HOSTED=1`）MUST NOT 注册它们，hosted 工具面 MUST 保持 23 个
+不变。`mcp-server/tool-surface.json` 的 `content-loop`（level=internal）组 MUST 登记这两个工具。本地 stdio
+工具面总数 MUST 从 51 增至 53。
+
+#### Scenario: 本地 stdio 工具面多出两个舰队节奏工具
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含 `fleet_cadence_contract` 与 `fleet_cadence_board`，stdio 工具总数为 53
+  （23 hosted + 6 publish + 1 维护 + 10 content-loop + 2 lessons + 2 fetch + 2 edit + 4 reply + 1 review + 1 inbox + 1 replay）
+
+#### Scenario: 托管形态不暴露舰队节奏工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含 `fleet_cadence_contract` / `fleet_cadence_board`
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
+
+### Requirement: 指标读面工具（本地）
+
+系统 SHALL 在本地 stdio 工具面新增 2 个只读工具：`metric_dictionary` 与 `metrics_weekly_review`。
+两个工具 MUST 仅本地可用：hosted 形态（`VAAS_HOSTED=1`）MUST NOT 注册它们，hosted 工具面 MUST 保持 23 个
+不变。`mcp-server/tool-surface.json` 的 `content-loop`（level=internal）组 MUST 登记这两个工具。本地 stdio
+工具面总数 MUST 从 53 增至 55（在 M10 的 53 之后）。`metric_dictionary()` MUST 返回
+`{ok: true, **metric_dictionary}`；`metrics_weekly_review(anchor)` 合法时 MUST 返回
+`{ok: true, **weekly_review}`，非法 anchor MUST 返回 `{ok: false, error: "invalid_day"}`。
+
+#### Scenario: 本地 stdio 工具面多出两个指标工具
+
+- **WHEN** 本地 stdio 形态列出工具
+- **THEN** 含 `metric_dictionary` 与 `metrics_weekly_review`，stdio 工具总数为 55（在 M10 的 53 之后再 +2）
+
+#### Scenario: 托管形态不暴露指标工具
+
+- **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
+- **THEN** 仍为 23 个，且不含 `metric_dictionary` / `metrics_weekly_review`
+
+#### Scenario: 工具面清单自检通过
+
+- **WHEN** 在 hosted 形态下运行 `mcp-server/scripts/selfcheck_surface.py`
+- **THEN** 退出码 0（commercial 集等于 hosted 运行时工具面，internal 组不出现）
