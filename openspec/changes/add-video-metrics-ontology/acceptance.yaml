@@ -1,0 +1,14 @@
+story: us-cvl-metrics-ontology
+scenarios:
+  - id: acc-cvl-metrics-ontology-1
+    title: 随仓快照来自知验台发布版本且校验 fail-closed
+    probe: mcp-server/tests/test_content_loop_ontology.py
+    case: test_bundled_snapshot_is_published_video_metrics_ontology
+  - id: acc-cvl-metrics-ontology-2
+    title: 指标字典/体检/趋势/周报携带本体发布元数据
+    probe: mcp-server/tests/test_content_loop_ontology.py
+    case: test_scorecard_trend_weekly_report_carry_ontology_publication
+  - id: acc-cvl-metrics-ontology-3
+    title: 控制台本体区块与只读接口
+    probe: mcp-server/tests/test_content_loop_ontology.py
+    case: test_console_ontology_endpoint

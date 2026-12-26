@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 
 from ..db import database
+from . import ontology
 from .store import decode_json, table_exists
 
 METRICS_VERSION = 1
@@ -48,116 +49,23 @@ KPI_SLOTS = (
 )
 
 
-def _m(key, name, layer, definition, unit, grain, window, sources, owner, polarity,
-       threshold_policy, **extra):
-    d = {
-        "key": key,
-        "name": name,
-        "layer": layer,
-        "definition": definition,
-        "unit": unit,
-        "grain": grain,
-        "window": window,
-        "sources": list(sources),
-        "owner": owner,
-        "polarity": polarity,
-        "threshold_policy": threshold_policy,
-    }
-    d.update(extra)
-    return d
-
-
-_OUT_WINDOW = "自然日（Asia/Shanghai）"
-_EFFECT_WINDOW = "窗口内每个 (item, platform) 取最新一条 ok 快照"
-_EFFECT_SOURCES = ["metrics_snapshots.payload.metrics"]
-
-METRIC_DEFS = [
-    # ── 产出层 output（9 条，key / 顺序 / label / unit / role 与 M10 KPI_SLOTS 一致）──
-    _m("topics_picked", "立项选题", "output",
-       "`content_items` 中 created_at 在窗口内的行数", "个", "day", _OUT_WINDOW,
-       ["content_items.created_at"], "scout", "higher", "record_only"),
-    _m("scripts_done", "脚本包", "output",
-       "`content_items` 中 script 非空且 updated_at 在窗口内的行数", "份", "day", _OUT_WINDOW,
-       ["content_items.script", "content_items.updated_at"], "writer", "higher", "record_only"),
-    _m("clips_rendered", "成片", "output",
-       "`assets` 中 type='video' 且 created_at 在窗口内的行数", "支", "day", _OUT_WINDOW,
-       ["assets(type='video').created_at"], "producer", "higher", "record_only"),
-    _m("issues_caught", "拦截", "output",
-       "`content_items` 中 review 为 dict、reviewed_at 在窗口内、且 passed is False 或 issues 非空的片数（按片计）",
-       "处", "day", _OUT_WINDOW,
-       ["content_items.review", "content_items.reviewed_at"], "reviewer", "higher", "record_only"),
-    _m("distributions_done", "分发", "output",
-       "`distribution` 中 published_at 在窗口内的行数", "次", "day", _OUT_WINDOW,
-       ["distribution.published_at"], "publisher", "higher", "record_only"),
-    _m("replies_sent", "回复", "output",
-       "`comment_messages` 中 direction='out' 且 sent_at 在窗口内的行数", "条", "day", _OUT_WINDOW,
-       ["comment_messages(direction='out').sent_at"], "engager", "higher", "record_only"),
-    _m("leads_found", "线索", "output",
-       "`reply_log` 中 action='record'、detail.outcome=='escalated' 且 created_at 在窗口内的行数",
-       "条", "day", _OUT_WINDOW,
-       ["reply_log(action='record', detail.outcome='escalated').created_at"], "engager", "higher",
-       "record_only"),
-    _m("metrics_collected", "数据快照", "output",
-       "`metrics_snapshots` 中 payload.status=='ok' 且 fetched_at 在窗口内的行数", "条", "day",
-       _OUT_WINDOW, ["metrics_snapshots(payload.status='ok').fetched_at"], "analyst", "higher",
-       "record_only"),
-    _m("lessons_distilled", "复盘结论", "output",
-       "`content_notes` 中 kind='lesson' 且 created_at 在窗口内的行数", "条", "day", _OUT_WINDOW,
-       ["content_notes(kind='lesson').created_at"], "analyst", "higher", "record_only"),
-    # ── 效果层 effect（10 条 = 5 基础 + 5 派生）──
-    _m("views", "播放量", "effect", "`metrics_snapshots.payload.metrics.views` 的取值", "次",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    _m("likes", "点赞数", "effect", "`payload.metrics.likes` 的取值", "次",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    _m("comments", "评论数", "effect", "`payload.metrics.comments` 的取值", "条",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    _m("collects", "收藏数", "effect", "`payload.metrics.collects` 的取值", "次",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    _m("shares", "转发数", "effect", "`payload.metrics.shares` 的取值", "次",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    _m("engagement_rate", "互动率", "effect",
-       "(likes + comments + collects + shares) / views（views<=0 → None）", "ratio",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    _m("like_rate", "点赞率", "effect", "likes / views", "ratio",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    _m("comment_rate", "评论率", "effect", "comments / views", "ratio",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    _m("collect_rate", "收藏率", "effect", "collects / views", "ratio",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    _m("share_rate", "转发率", "effect", "shares / views", "ratio",
-       "item × platform", _EFFECT_WINDOW, _EFFECT_SOURCES, "analyst", "higher", "baseline_band"),
-    # ── 质量层 quality（3 条）──
-    _m("evidence_coverage", "证据完整率", "quality",
-       "带非空 source_evidence 的 content_items / 全部 content_items", "ratio",
-       "as_of", "全量累计", ["content_items.source_evidence"], "scout", "higher", "floor",
-       floor=FLOOR_EVIDENCE),
-    _m("review_pass_rate", "审片通过率", "quality",
-       "review.passed is True 的 / 有 review dict 的 content_items", "ratio",
-       "as_of", "全量累计", ["content_items.review"], "reviewer", "higher", "record_only"),
-    _m("snapshot_ok_rate", "快照成功率", "quality",
-       "payload.status=='ok' 的快照 / 窗口内全部快照", "ratio",
-       "week", "自然周", ["metrics_snapshots.payload", "metrics_snapshots.fetched_at"], "analyst",
-       "higher", "floor", floor=FLOOR_SNAPSHOT_OK),
-    # ── 闭环层 loop（2 条）──
-    _m("snapshot_coverage", "快照覆盖率", "loop",
-       "已发布（status ∈ PUBLISHED_STATUSES）content_items 中带 ≥1 条 ok 快照的占比", "ratio",
-       "as_of", "全量累计", ["content_items.status", "metrics_snapshots"], "analyst", "higher",
-       "baseline_band"),
-    _m("lessons_active", "有效复盘结论", "loop",
-       "kind='lesson' 的复盘结论里仍有效（note.expires_at 缺失或晚于 now）的条数；无 lesson 行 → None",
-       "条", "as_of", "截至调用时", ["content_notes(kind='lesson').note"], "analyst", "higher",
-       "record_only"),
-]
+# Canonical metric definitions live in Zhiyantai (domain ``video-metrics``,
+# template ``data-ontology``) and are consumed from its published pull payload.
+# This module no longer keeps a parallel hard-coded dictionary: changing a
+# metric's definition/formula/semantics is an ontology publication, not a code
+# edit here. See ontology.py and scripts/sync_content_ontology.py.
+METRIC_DEFS = ontology.metric_defs()
 
 _METRIC_INDEX = {d["key"]: d for d in METRIC_DEFS}
 
-BY_LAYER = {"output": 9, "quality": 3, "effect": 10, "loop": 2}
+BY_LAYER = {key: sum(1 for d in METRIC_DEFS if d["layer"] == key) for key, _ in LAYERS}
 
 
 def metric_dictionary() -> dict:
     """四层指标字典（纯函数，不读库，返回深拷贝）。"""
     return {
         "version": METRICS_VERSION,
+        "ontology": ontology.publication_meta(),
         "layers": [{"key": k, "name": n} for k, n in LAYERS],
         "metrics": [copy.deepcopy(d) for d in METRIC_DEFS],
         "counts": {"total": len(METRIC_DEFS), "by_layer": dict(BY_LAYER)},
@@ -778,12 +686,15 @@ def _scorecard_effect_state(states) -> str:
 def _scorecard_row(d, value, state, **extra) -> dict:
     row = {
         "key": d["key"],
+        "metric_id": d.get("metric_id"),
+        "ontology_ref": d.get("ontology_ref"),
         "name": d["name"],
         "layer": d["layer"],
         "unit": d["unit"],
         "grain": d["grain"],
         "window": d["window"],
         "sources": list(d["sources"]),
+        "formula": d.get("formula"),
         "owner": d["owner"],
         "polarity": d["polarity"],
         "threshold_policy": d["threshold_policy"],
@@ -928,6 +839,7 @@ def build_scorecard(anchor=None, now=None) -> dict:
 
     return {
         "version": SCORECARD_VERSION,
+        "ontology": ontology.publication_meta(),
         "anchor": weekly["anchor"],
         "week_start": weekly["week_start"],
         "week_end": weekly["week_end"],
@@ -1117,6 +1029,7 @@ def build_trend(weeks=TREND_DEFAULT_WEEKS, anchor=None, now=None) -> dict:
     )
     return {
         "version": TREND_VERSION,
+        "ontology": ontology.publication_meta(),
         "anchor": w["anchor"],
         "weeks_requested": weeks,
         "weeks": entries,

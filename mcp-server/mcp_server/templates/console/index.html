@@ -48,6 +48,15 @@
   .sc-metric .val { display: flex; gap: 6px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
   #scorecard-counts { margin: 6px 0; }
   #scorecard-attention { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  #ontology-meta { font-size: 12px; }
+  #ontology-summary { font-size: 12px; margin: 4px 0 6px; }
+  .onto-layer { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-top: 6px; }
+  .onto-layer summary { cursor: pointer; font-weight: 500; }
+  .onto-metric { padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  .onto-metric:last-child { border-bottom: 0; }
+  .onto-metric .name { font-weight: 500; }
+  .onto-metric code { font-size: 11px; color: var(--muted); }
+  .onto-metric small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
   .section-head h2 { margin: 0; }
   .week-nav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -160,6 +169,15 @@
   <div id="scorecard-counts" class="summary"></div>
   <div id="scorecard-attention"></div>
   <div id="scorecard-layers" class="sc-layers"></div>
+</section>
+
+<section id="ontology">
+  <div class="section-head">
+    <h2>指标本体（知验台）</h2>
+    <span id="ontology-meta" class="muted"></span>
+  </div>
+  <div id="ontology-summary" class="muted">加载中…</div>
+  <div id="ontology-layers"></div>
 </section>
 
 <section id="trend">
@@ -560,8 +578,13 @@
 
   function renderScorecard(sc) {
     var counts = sc.counts || {};
+    var ontoNote = "";
+    if (sc.ontology) {
+      ontoNote = " · 口径 知验台 " + (sc.ontology.domain || "") + " 发布 v" +
+        (sc.ontology.publication_version || "") + "（" + String(sc.ontology.digest || "").slice(0, 12) + "…）";
+    }
     $("scorecard-meta").textContent = (sc.week_start || "") + " ~ " + (sc.week_end || "") +
-      " · 共 " + (counts.total || 0) + " 项指标 · 需关注 " + (counts.alerts || 0) + " 项";
+      " · 共 " + (counts.total || 0) + " 项指标 · 需关注 " + (counts.alerts || 0) + " 项" + ontoNote;
     var countsBox = $("scorecard-counts");
     countsBox.textContent = "";
     var byState = counts.by_state || {};
@@ -594,7 +617,9 @@
       (layer.metrics || []).forEach(function (m) {
         var row = el("div", "sc-metric");
         row.setAttribute("data-metric", m.key);
-        row.title = m.definition || "";
+        row.title = (m.definition || "") +
+          (m.formula ? ("\n公式：" + m.formula) : "") +
+          (m.ontology_ref ? ("\n本体：" + m.ontology_ref) : "");
         var left = el("div");
         left.appendChild(el("span", "name", m.name));
         var sub = [m.owner ? ("归属 " + m.owner) : "", m.unit || "", m.threshold_policy || ""].filter(Boolean).join(" · ");
@@ -615,6 +640,51 @@
       });
       card.appendChild(list);
       layersBox.appendChild(card);
+    });
+  }
+
+  // ── 指标本体（知验台发布版本） ──
+  function renderOntology(doc) {
+    var o = doc.ontology || {};
+    $("ontology-meta").textContent = "知验台 " + (o.domain || "—") + " · 模板 " +
+      (o.template_name || "—") + " v" + (o.template_version || "—") + " · 发布 v" +
+      (o.publication_version || "—") + " · digest " + String(o.digest || "").slice(0, 16) + "…";
+    var layers = doc.layers || [];
+    var metrics = doc.metrics || [];
+    $("ontology-summary").textContent = metrics.length + " 项指标定义 · " + layers.length +
+      " 个分层 · " + (doc.relationships || []).length + " 条关系 · 快照 SHA-256 " +
+      String(doc.snapshot_sha256 || "").slice(0, 12) + "…";
+    var box = $("ontology-layers");
+    box.textContent = "";
+    layers.forEach(function (layer) {
+      var ms = metrics.filter(function (m) { return ("layer:" + m.layer) === layer.key; });
+      var det = document.createElement("details");
+      det.className = "onto-layer";
+      det.appendChild(el("summary", null, (layer.name || layer.key) + "（" + ms.length + " 项）"));
+      if (layer.definition) {
+        var desc = el("div", "muted", layer.definition);
+        desc.style.fontSize = "12px";
+        det.appendChild(desc);
+      }
+      ms.forEach(function (m) {
+        var row = el("div", "onto-metric");
+        var head = el("div");
+        head.appendChild(el("span", "name", m.name + " "));
+        head.appendChild(el("code", null, m.ontology_ref || m.metric_id || m.key));
+        row.appendChild(head);
+        row.appendChild(el("div", null, "定义：" + (m.definition || "—")));
+        row.appendChild(el("div", null, "公式：" + (m.formula || "—")));
+        row.appendChild(el("small", null, "单位 " + (m.unit || "—") + " · 粒度 " + (m.grain || "—") +
+          " · 空值 " + (m.null_semantics || "—") + " · 可信来源 " +
+          ((m.trust_levels || []).join(", ") || "—") + " · 排除 " +
+          ((m.excluded_sources || []).join(", ") || "—")));
+        if (m.caveats && m.caveats.length) {
+          row.appendChild(el("small", null, "边界：" + m.caveats.join(" ")));
+        }
+        row.title = (m.definition || "") + (m.formula ? ("\n公式：" + m.formula) : "");
+        det.appendChild(row);
+      });
+      box.appendChild(det);
     });
   }
 
@@ -1329,9 +1399,13 @@
     return fetchJSON("/api/content/reports" + params({ limit: 10 })).then(renderReports);
   }
 
+  function loadOntology() {
+    return fetchJSON("/api/content/ontology").then(renderOntology);
+  }
+
   function loadAll() {
     showError("");
-    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadScorecard(), loadTrend(), loadReports(), loadCadence(), loadPlatforms(), loadSyncHistory()]).catch(function (err) {
+    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadScorecard(), loadOntology(), loadTrend(), loadReports(), loadCadence(), loadPlatforms(), loadSyncHistory()]).catch(function (err) {
       showError("加载失败：" + err.message);
     });
   }

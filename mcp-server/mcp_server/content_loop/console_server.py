@@ -6,6 +6,7 @@
   /api/content/item/<id_or_slug>  单条详情（content_item_view）
   /api/content/weekly?anchor=     周复盘（M11 weekly_review）
   /api/content/scorecard?anchor=  指标体检（24 指标四层 scorecard + 基线判定）
+  /api/content/ontology          指标本体（知验台发布版本：定义/公式/来源/边界 + 发布 digest）
   /api/content/trend?weeks=&anchor=  多周指标趋势（1..12 周，默认 4；时间升序；含 series 平台维度对比）
   /api/content/reports?limit=     已生成周报读面（weekly_reports；limit 1..100，默认 10，新→旧）
   /api/content/cadence?day=       舰队日节奏 9 槽（M10 build_cadence_board）
@@ -44,6 +45,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from ..db import database
 from . import cadence, console, inbox
 from . import metrics as metrics_core
+from . import ontology as ontology_core
 from . import platform_health as platform_health_core
 from . import review as review_core
 from . import sync as sync_core
@@ -67,7 +69,8 @@ WRITE_ROUTES = (
 
 _READ_EXACT = ("/api/content/board", "/api/content/weekly", "/api/content/cadence",
                "/api/content/inbox", "/api/content/platforms", "/api/content/sync/history",
-               "/api/content/scorecard", "/api/content/trend", "/api/content/reports")
+               "/api/content/scorecard", "/api/content/trend", "/api/content/reports",
+               "/api/content/ontology")
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "console" / "index.html"
 
@@ -177,6 +180,9 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
                     return self._error(400, "invalid_day")
                 raise
             return self._send_json(200, data)
+
+        if path == "/api/content/ontology":
+            return self._send_json(200, ontology_core.document())
 
         if path == "/api/content/scorecard":
             anchor = _first(qs, "anchor") or None

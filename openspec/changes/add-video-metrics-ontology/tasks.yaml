@@ -1,0 +1,30 @@
+tasks:
+  - id: "1.1"
+    kind: implement
+    role: tide-implementer
+    change: add-video-metrics-ontology
+    files:
+      - mcp-server/mcp_server/content_loop/ontology.py
+      - mcp-server/mcp_server/content_loop/ontology_snapshot.json
+      - mcp-server/scripts/sync_content_ontology.py
+      - mcp-server/mcp_server/content_loop/metrics.py
+      - mcp-server/mcp_server/content_loop/weekly_report.py
+      - mcp-server/tests/test_content_loop_ontology.py
+    acceptance:
+      - id: ontology-tests-green
+        kind: command-succeeds
+        command: bash -c 'PYTHONPATH=mcp-server mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_ontology.py mcp-server/tests/test_content_loop_metrics.py mcp-server/tests/test_content_loop_weekly_report.py'
+    cls: codeable
+  - id: "1.2"
+    kind: implement
+    role: tide-implementer
+    change: add-video-metrics-ontology
+    needs: ["1.1"]
+    files:
+      - mcp-server/mcp_server/content_loop/console_server.py
+      - mcp-server/mcp_server/templates/console/index.html
+    acceptance:
+      - id: console-ontology-tests-green
+        kind: command-succeeds
+        command: bash -c 'PYTHONPATH=mcp-server mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_console.py mcp-server/tests/test_content_loop_console_server.py mcp-server/tests/test_content_loop_ontology.py'
+    cls: codeable

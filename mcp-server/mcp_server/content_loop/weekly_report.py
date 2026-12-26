@@ -25,6 +25,7 @@ from pathlib import Path
 
 from ..db import database
 from . import metrics as metrics_core
+from . import ontology
 from .store import table_exists
 
 WEEKLY_REPORT_VERSION = 1
@@ -201,6 +202,8 @@ def _render_markdown(report) -> str:
         "",
         f"> 近 {report['weeks_requested']} 周：有告警周 {counts['weeks_with_alerts']}/{counts['weeks']} · "
         f"告警合计 {counts['alerts_total']} 条；本周 {latest_alerts} 条{delta_text}。",
+        f"> 指标口径：知验台 `{report['ontology']['domain']}` · 模板 `{report['ontology']['template_name']}` v{report['ontology']['template_version']} · "
+        f"发布 v{report['ontology']['publication_version']} · digest `{report['ontology']['digest'][:16]}…`",
         "",
         "## 本周结论",
         "",
@@ -262,6 +265,7 @@ def build_weekly_report(anchor=None, weeks=4, now=None) -> dict:
     )
     report = {
         "version": WEEKLY_REPORT_VERSION,
+        "ontology": ontology.publication_meta(),
         "anchor": trend["anchor"],
         "week_start": latest["week_start"],
         "week_end": latest["week_end"],
