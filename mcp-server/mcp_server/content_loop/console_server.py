@@ -16,6 +16,7 @@
   /api/content/reply/record       记录线程处置（engagement_record：replied / ignored / escalated）
   /api/content/platforms/reset    解除平台熔断（platform_health_reset）
   /api/content/platforms/probe    平台干跑探针（platform_health(probe=True)；不输入不发送）
+  /api/content/sync               批量采集已发布内容的评论与指标（content_sync；可带 item/platform/limit/comments/metrics）
 
 错误约定：未知路径 / 未知 id → 404 {"error":"not_found"}；非法 anchor → 400 {"error":"invalid_day"}；
 非法 limit → 400 {"error":"invalid_limit"}；媒体越界 → 403 {"error":"forbidden"}；写路由缺/错令牌 →
@@ -53,6 +54,7 @@ WRITE_ROUTES = (
     "/api/content/reply/record",
     "/api/content/platforms/reset",
     "/api/content/platforms/probe",
+    "/api/content/sync",
 )
 
 _READ_EXACT = ("/api/content/board", "/api/content/weekly", "/api/content/cadence",
@@ -328,12 +330,32 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             result = tools.platform_health_reset(platform, by=by)
             return self._send_result(result)
 
-        # /api/content/platforms/probe
-        platform = _require_str(body, "platform")
-        url = body.get("url")
-        if url is not None and not isinstance(url, str):
+        if path == "/api/content/platforms/probe":
+            platform = _require_str(body, "platform")
+            url = body.get("url")
+            if url is not None and not isinstance(url, str):
+                raise ValueError("invalid_body")
+            result = tools.platform_health(platform, probe=True, url=url)
+            return self._send_result(result)
+
+        # /api/content/sync
+        item = _optional_str(body, "item")
+        platform = _optional_str(body, "platform")
+        limit = body.get("limit", 20)
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0 or limit > 100:
             raise ValueError("invalid_body")
-        result = tools.platform_health(platform, probe=True, url=url)
+        comments = body.get("comments", True)
+        metrics = body.get("metrics", True)
+        if (
+            not isinstance(comments, bool)
+            or not isinstance(metrics, bool)
+            or (not comments and not metrics)
+        ):
+            raise ValueError("invalid_body")
+        result = tools.content_sync(
+            content_item_id=item, platform=platform, limit=limit,
+            comments=comments, metrics=metrics,
+        )
         return self._send_result(result)
 
     # ── 其余非 GET/POST 一律 405 ──
@@ -383,7 +405,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m mcp_server.content_loop.console_server",
         description=("视频内容控制台（本地窗口：台账 / 详情 / 成片播放 / 闸口待办 / 周复盘 / 日节奏 / 平台健康；"
-                     "管理动作：审片、回复批准/记录、平台复位/干跑探针，页面内注入本地会话令牌）"),
+                     "管理动作：审片、回复批准/记录、平台复位/干跑探针、采集全部，页面内注入本地会话令牌）"),
     )
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)

@@ -360,7 +360,7 @@ def test_template_offline_guards():
     text = template.read_text(encoding="utf-8")
     for needle in ("视频内容控制台", "<video", "闸口待办", "本周复盘", "舰队日节奏", "平台健康", "待审片",
                    "待确认发布", "待审回复", "已升级线索", "通过审片", "打回", "批准发送",
-                   "忽略", "升级", "干跑探针", "解除熔断", "vaas-console-token",
+                   "忽略", "升级", "干跑探针", "解除熔断", "采集全部", "vaas-console-token",
                    "__VAAS_CONSOLE_TOKEN__"):
         assert needle in text, needle
     assert "http://" not in text
@@ -373,7 +373,7 @@ def test_template_offline_guards():
     assert "/api/content/platforms" in text
     for action_path in ("/api/content/review", "/api/content/reply/approve",
                         "/api/content/reply/record", "/api/content/platforms/reset",
-                        "/api/content/platforms/probe"):
+                        "/api/content/platforms/probe", "/api/content/sync"):
         assert action_path in text, action_path
 
     pyproject = (REPO_MCP / "pyproject.toml").read_text(encoding="utf-8")

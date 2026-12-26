@@ -60,6 +60,8 @@
   .muted { color: var(--muted); }
   .error { background: #fee2e2; color: #991b1b; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
   #notice { background: var(--card); border: 1px solid var(--ok); color: var(--ok); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+  #sync-all { border-color: var(--accent); color: var(--accent); }
+  #sync-all[disabled] { opacity: .55; cursor: wait; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .actions button { font-size: 12px; padding: 3px 8px; }
   .actions button.primary { border-color: var(--accent); color: var(--accent); }
@@ -78,6 +80,7 @@
   <h1>视频内容控制台</h1>
   <div id="summary" class="summary"></div>
   <button id="refresh" type="button">刷新</button>
+  <button id="sync-all" type="button" title="同步所有已发布内容的评论与指标（需要 VAAS_PLATFORM_FETCH=1 与平台登录态）">采集全部</button>
 </header>
 
 <section id="inbox">
@@ -125,7 +128,7 @@
   </main>
 </section>
 
-<p class="muted">本机管理窗口：审片通过/打回、回复批准发送/忽略/升级、平台干跑探针/解除熔断会走本地会话令牌校验直接生效；状态推进与发布确认仍走 MCP 工具 / 发布确认闸。</p>
+<p class="muted">本机管理窗口：审片通过/打回、回复批准发送/忽略/升级、平台干跑探针/解除熔断、采集全部（同步已发布内容的评论与指标）会走本地会话令牌校验直接生效；状态推进与发布确认仍走 MCP 工具 / 发布确认闸。</p>
 
 <template id="tpl-video"><video controls preload="auto"></video></template>
 
@@ -232,8 +235,15 @@
         showError("操作未完成：" + code + (extra ? "（" + extra + "）" : ""));
         return data;
       }
-      var tag = data.status || data.thread_status || "ok";
-      showNotice(okText + " · " + tag);
+      var tag = data.status || data.thread_status;
+      if (!tag && data.targets != null) {
+        tag = data.targets === 0
+          ? "无已发布分发"
+          : ("成功 " + data.succeeded + "/" + data.targets
+             + (data.failed ? "，失败 " + data.failed : "")
+             + (data.skipped ? "，跳过 " + data.skipped : ""));
+      }
+      showNotice(okText + " · " + (tag || "ok"));
       loadAll();
       if (state.currentId) { openItem(state.currentId); }
       return data;
@@ -674,6 +684,11 @@
   // ── 事件绑定 ──
   initStatusFilter();
   $("refresh").addEventListener("click", function () { showNotice(""); loadAll(); });
+  $("sync-all").addEventListener("click", function () {
+    var btn = $("sync-all");
+    btn.disabled = true;
+    runAction("/api/content/sync", {}, "采集完成").then(function () { btn.disabled = false; });
+  });
   $("apply").addEventListener("click", function () { loadBoard().catch(function (e) { showError(e.message); }); });
   $("search").addEventListener("keydown", function (e) {
     if (e.key === "Enter") { $("apply").click(); }

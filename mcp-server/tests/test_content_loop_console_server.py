@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_server.content_loop import cadence, console, console_server, inbox, platform_health
+from mcp_server.content_loop import cadence, console, console_server, fetchers, inbox, platform_health
 from mcp_server.db import database
 
 MP4_BYTES = b"\x00\x00\x00\x20ftypisom" + b"x" * 64
@@ -554,3 +554,70 @@ def test_platform_reset_and_probe_actions(server, env):
 
     status, data = _post(port, "/api/content/platforms/probe", {"platform": "weibo"})
     assert status == 404 and data["ok"] is False and data["error"] == "unknown_platform"
+
+def test_sync_route_token_validation_and_filters(server, env, monkeypatch):
+    port = server.server_address[1]
+    monkeypatch.setenv("VAAS_PLATFORM_FETCH", "1")
+    account_dir = env["cookies"] / "xiaohongshu_uploader"
+    account_dir.mkdir(parents=True, exist_ok=True)
+    (account_dir / "account.json").write_text(json.dumps({
+        "cookies": [{"name": "web_session", "value": "sync-v1",
+                     "domain": ".xiaohongshu.com", "path": "/",
+                     "expires": 4102444800}],
+    }), encoding="utf-8")
+
+    calls = []
+
+    def fake(url, **kw):
+        calls.append({"url": url, **kw})
+        if kw["kind"] == "comments":
+            return {"data": {"comments": [
+                {"id": "c9", "content": "新增评论", "user_info": {"nickname": "甲"}}
+            ]}}
+        return {"data": {"view_count": 500, "liked_count": 50, "comment_count": 20,
+                         "collected_count": 5, "share_count": 2}}
+
+    fetchers.set_transport(fake)
+    try:
+        status, data = _post(port, "/api/content/sync", {}, token=None)
+        assert status == 403 and data == {"error": "forbidden"}
+        for payload in ({"limit": 0}, {"limit": 101}, {"limit": True},
+                        {"comments": False, "metrics": False}, {"comments": "yes"},
+                        {"item": 123}, {"platform": 123}):
+            status, data = _post(port, "/api/content/sync", payload)
+            assert status == 400 and data == {"error": "invalid_body"}, payload
+        status, data = _post(port, "/api/content/sync", {"item": "nope"})
+        assert status == 404 and data["ok"] is False and data["error"] == "not_found"
+        status, data = _post(port, "/api/content/sync", {"platform": "weibo"})
+        assert status == 404 and data["ok"] is False and data["error"] == "unknown_platform"
+
+        status, data = _post(port, "/api/content/sync",
+                             {"platform": "xiaohongshu", "limit": 5})
+        assert status == 200 and data["ok"] is True
+        assert data["targets"] == 1 and data["succeeded"] == 1 and data["failed"] == 0
+        assert data["totals"]["comments"]["ok"] == 1
+        assert data["totals"]["comments"]["inserted"] == 1
+        assert data["totals"]["comments"]["updated"] == 0
+        assert data["totals"]["metrics"]["ok"] == 1
+        assert [c["kind"] for c in calls] == ["comments", "metrics"]
+        assert all(c["url"] == "https://example.invalid/p/1" for c in calls)
+        assert calls[0]["limit"] == 5
+
+        calls.clear()
+        status, data = _post(port, "/api/content/sync",
+                             {"item": "pub-slug", "comments": False})
+        assert status == 200 and data["ok"] is True and data["targets"] == 1
+        assert data["comments"] is False and data["metrics"] is True
+        assert "comments" not in data["results"][0]
+        assert [c["kind"] for c in calls] == ["metrics"]
+
+        monkeypatch.delenv("VAAS_PLATFORM_FETCH", raising=False)
+        status, data = _post(port, "/api/content/sync", {})
+        assert status == 200 and data["ok"] is False and data["error"] == "fetch_disabled"
+
+        status, headers, body = _get(port, "/")
+        html = body.decode("utf-8")
+        assert status == 200
+        assert "采集全部" in html and "/api/content/sync" in html
+    finally:
+        fetchers.set_transport(None)

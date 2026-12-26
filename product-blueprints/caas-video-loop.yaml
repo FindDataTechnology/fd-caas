@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 14
+version: 15
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -669,6 +669,61 @@ user_stories:
       changes: [add-video-console-actions]
       repos: [fd-caas]
 
+  - id: us-cvl-content-sync
+    title: 已发布内容批量采集：一键同步所有已发布分发的评论与指标
+    as_a: r-video-fleet
+    i_want: >-
+      用一条命令 / 控制台「采集全部」把 published / engaging / analyzed / learned 内容的带 url 分发批量
+      抓评论落 comment_threads、抓指标落 metrics_snapshots，而不是逐条按平台手填 url
+    so_that: >-
+      每日互动位与归因位不用手工点名哪条内容哪个平台；批量采集幂等、单条失败不拖垮整批，平台需登录
+      或熔断时自动跳过同平台剩余目标
+    status: ready
+    roles: [r-video-fleet, r-operator]
+    acceptance:
+      - id: acc-cvl-content-sync-1
+        given: >-
+          台账有 idea / published / engaging / learned 四条内容、各有带 url 的小红书分发，有效登录态与
+          假抓取 transport（评论返回 1 条、指标返回小红书形状），VAAS_PLATFORM_FETCH=1
+        when: >-
+          调 content_sync()（limit=9）；再调一次 content_sync()；再按 slug 过滤且 comments=False；
+          再查 platform="douyin"；最后关闭 VAAS_PLATFORM_FETCH 再调 content_sync()
+        then: >-
+          首次 ok=true targets=3 succeeded=3 failed=0 skipped=0，评论 seen=3/inserted=3 落库 3 条、
+          指标 ok=3 落 3 条快照，idea 不被采集且 comments 调 transport 时 limit==9；重复同步 inserted=0
+          updated=3 且表行数不变；按 slug 过滤 targets=1、结果不含 comments 键、仅指标落库；
+          platform=douyin targets=0；关闭开关返回 ok=false error="fetch_disabled"
+      - id: acc-cvl-content-sync-2
+        given: >-
+          一条 published 内容有两条小红书分发（x/1、x/2），两条抖音分发（d/1、d/2）分属两条内容；
+          仅有小红书 cookies、无抖音登录态；假 transport 对 x/1 的 metrics 抛错、其余返回小红书形状
+        when: >-
+          调 content_sync()；另起一库写入 xiaohongshu 连续失败 3 次已 paused，两条小红书分发改调 content_sync()
+        then: >-
+          首次 ok=true targets=4 succeeded=1 failed=2 skipped=1，skipped_platforms={"douyin":"login_required"}；
+          x/1 评论 ok 且 inserted=2、metrics ok=false error="fetch_failed"；x/2 整条 ok=true；d/1 comments
+          error="login_required" 且 metrics skipped=true；d/2 skipped=true 且 error="login_required"；
+          transport 只被调用 x/1、x/2 各 comments+metrics 共 4 次，不触达抖音；totals comments failed=2、
+          metrics ok=1 failed=3，仅落 1 条指标快照；paused 库 targets=2 succeeded=0 failed=1 skipped=1、
+          skipped_platforms={"xiaohongshu":"platform_paused"} 且 transport 零调用
+      - id: acc-cvl-content-sync-3
+        given: >-
+          create_console_server(..., token="probe-sync-token") 起的控制台（port=0），一条 published 内容
+          带小红书分发与有效 cookies、一条 idea 内容带分发；VAAS_PLATFORM_FETCH=1 + 假 transport
+        when: >-
+          不带令牌 POST /api/content/sync；带令牌发送 limit=0 / limit=101 / comments=false+metrics=false /
+          comments="yes" / item=123 / platform=123、未知 item、未知平台；再 POST {platform:"xiaohongshu",
+          limit:4}；GET /；关闭 VAAS_PLATFORM_FETCH 再 POST {}
+        then: >-
+          缺令牌 403 {"error":"forbidden"}；坏参数均 400 {"error":"invalid_body"}；未知 item 404
+          {"ok":false,"error":"not_found"}、未知平台 404 {"ok":false,"error":"unknown_platform"}；
+          platform 同步 200 ok=true targets=1 succeeded=1、comments inserted=1、metrics ok=1，transport 收到
+          comments(limit=4)+metrics 均指向该分发 url 且各表落 1 行；首页 HTML 含注入令牌（无占位符）与
+          「采集全部」「/api/content/sync」；关闭开关返回 200 {"ok":false,"error":"fetch_disabled"}
+    links:
+      changes: [add-video-content-sync]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -769,3 +824,12 @@ history:
       缺/错令牌 403，坏体 400）；复用 review_submit / engagement_reply / engagement_record /
       platform_health_reset / platform_health(probe=True) 既有闸口与审计；模板在闸口待办、详情审片、
       平台健康卡片上给出动作按钮与结果提示；不新增 MCP 工具、不改 schema。
+  - version: 15
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-content-sync（已发布内容批量采集）并挂 change add-video-content-sync：
+      content_loop/sync.py 枚举 published/engaging/analyzed/learned 内容的分发并批量抓评论/指标落库
+      （复用 fetchers + collect，单条失败不中断，login_required/platform_paused 后同平台剩余目标跳过，
+      VAAS_PLATFORM_FETCH 关闭返回 fetch_disabled）；新增本地工具 content_sync（stdio 57 → 58，hosted
+      保持 23）；控制台新增 /api/content/sync 写路由（令牌门 + item/platform/limit/comments/metrics）
+      与头部「采集全部」按钮。

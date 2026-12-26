@@ -10,7 +10,7 @@ from typing import Optional
 
 from ..db import database
 
-from ..content_loop import attribution, cadence, collect, fetchers, inbox, replay, reply, review, store
+from ..content_loop import attribution, cadence, collect, fetchers, inbox, replay, reply, review, store, sync
 from ..content_loop import metrics as metrics_core
 from ..content_loop import platform_health as platform_health_core
 from ..content_loop.fetchers import FetchError
@@ -230,6 +230,34 @@ def metrics_fetch(
     if not collected.get("ok"):
         return collected
     return collected
+
+
+# ─── add-video-content-sync：已发布内容批量采集（1 工具） ─────────────────────
+
+
+def content_sync(
+    content_item_id: Optional[str] = None,
+    platform: Optional[str] = None,
+    limit: int = 20,
+    comments: bool = True,
+    metrics: bool = True,
+) -> dict:
+    """批量同步已发布内容（published/engaging/analyzed/learned）评论与指标。
+
+    枚举每条 content_item 的带 url 分发记录：抓评论落 comment_threads、抓指标落 metrics_snapshots。
+    - 默认沿用抓取开关 VAAS_PLATFORM_FETCH（关闭 → ok=false error="fetch_disabled"）。
+    - 可按 content_item_id（id 或 slug）/ platform 过滤；limit 仅作评论抓取条数（1..100，默认 20）。
+    - comments / metrics 至少开一个；单条失败不中断，平台 login_required / platform_paused 后同平台剩余
+      目标标记 skipped；返回 targets / succeeded / failed / skipped / totals / results（ok=true 表示批次
+      已执行完成）。
+    """
+    try:
+        return sync.sync_published(
+            content_item_id=content_item_id, platform=platform, limit=limit,
+            comments=comments, metrics=metrics,
+        )
+    except sync.SyncError as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 # ─── M6 add-video-reply-gate：分类 / 草稿 / 审批发送 / 结果记录（4 工具） ─────

@@ -1,0 +1,14 @@
+story: us-cvl-content-sync
+scenarios:
+  - id: acc-cvl-content-sync-1
+    title: 批量同步已发布内容、幂等与过滤
+    probe: mcp-server/scripts/story_probe_content_sync.py
+    case: acc-cvl-content-sync-1
+  - id: acc-cvl-content-sync-2
+    title: 单条失败隔离、login_required 与 platform_paused 短路
+    probe: mcp-server/scripts/story_probe_content_sync.py
+    case: acc-cvl-content-sync-2
+  - id: acc-cvl-content-sync-3
+    title: 控制台 /api/content/sync 令牌门、过滤与「采集全部」入口
+    probe: mcp-server/scripts/story_probe_content_sync.py
+    case: acc-cvl-content-sync-3
