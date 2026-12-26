@@ -9,7 +9,7 @@ import json
 import uuid
 
 from ..db import database
-from . import adapters
+from . import adapters, ontology
 from .store import decode_json, normalize_limit, table_exists, utc_now
 
 DEFAULT_COMMENT_LIMIT = 50
@@ -165,8 +165,14 @@ def _upsert_snapshot(conn, content_item_id, platform, fetched_at, source, payloa
 
 
 def collect_metrics(content_item_id, platform, raw, source=None, fetched_at=None) -> dict:
-    """metrics_collect 落库层：成功写 status=ok 快照；失败写 status=error（metrics=null）快照。"""
+    """metrics_collect 落库层：成功写 status=ok 快照；失败写 status=error（metrics=null）快照。
+
+    source 缺省记为 ``manual:metrics_collect``（本体 trust_levels 认可的 manual:*）；
+    调用方显式传入的来源原样落库，由本体 source_policy 在读面判定是否入统计。
+    """
     fetched_at = fetched_at or utc_now()
+    if source is None or not str(source).strip():
+        source = "manual:metrics_collect"
     raw_obj, parse_err = _parse_raw(raw)
     error_text = None
     metrics = None
@@ -244,12 +250,15 @@ def query_metrics(content_item_id=None, platform=None, since=None, until=None,
         payload = decode_json(d.get("payload"))
         if not isinstance(payload, dict):
             payload = {}
+        status = ontology.source_status(d.get("source"), d["platform"])
         out.append({
             "id": d["id"],
             "content_item_id": d["content_item_id"],
             "platform": d["platform"],
             "fetched_at": d["fetched_at"],
             "source": d.get("source"),
+            "source_trusted": status["trusted"],
+            "source_reason": status["reason"],
             "status": payload.get("status", "error"),
             "metrics": payload.get("metrics"),
             "error": payload.get("error"),

@@ -263,11 +263,11 @@ def _seed_day(db):
           ("th1", "i1", "xiaohongshu", "sent", json.dumps({"outcome": "escalated"}), IN))
     # metrics_snapshots：s1 命中 ok；s2 error 不算；s3 边界
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload) "
-              "VALUES (?,?,?,?,?)", ("i1", "xiaohongshu", IN, "adapter", json.dumps({"status": "ok"})))
+              "VALUES (?,?,?,?,?)", ("i1", "xiaohongshu", IN, "manual:test", json.dumps({"status": "ok"})))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload) "
-              "VALUES (?,?,?,?,?)", ("i1", "xiaohongshu", IN, "adapter", json.dumps({"status": "error"})))
+              "VALUES (?,?,?,?,?)", ("i1", "xiaohongshu", IN, "manual:test", json.dumps({"status": "error"})))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload) "
-              "VALUES (?,?,?,?,?)", ("i1", "xiaohongshu", PREV, "adapter", json.dumps({"status": "ok"})))
+              "VALUES (?,?,?,?,?)", ("i1", "xiaohongshu", PREV, "manual:test", json.dumps({"status": "ok"})))
     # content_notes：n1/n2 命中 lesson（两种时区写法）；n3 profile 不算；n4 边界
     _exec(db, "INSERT INTO content_notes (id, kind, content_item_id, note, created_at) VALUES (?,?,?,?,?)",
           ("n1", "lesson", "i1", json.dumps({"k": 1}), IN))

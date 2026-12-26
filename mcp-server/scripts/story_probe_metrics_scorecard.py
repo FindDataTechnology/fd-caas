@@ -103,20 +103,20 @@ def _seed_baseline_week(db):
     # 回看窗基线：xiaohongshu 0.10（两天，days=28）；douyin 0.10
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p1", "xiaohongshu", "2026-11-30T00:00:00+08:00", "f", _ok_payload(1000, 100)))
+          ("p1", "xiaohongshu", "2026-11-30T00:00:00+08:00", "manual:test", _ok_payload(1000, 100)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p2", "xiaohongshu", "2026-12-01T10:00:00+08:00", "f", _ok_payload(1000, 100)))
+          ("p2", "xiaohongshu", "2026-12-01T10:00:00+08:00", "manual:test", _ok_payload(1000, 100)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p1", "douyin", "2026-11-30T00:00:00+08:00", "f", _ok_payload(1000, 100)))
+          ("p1", "douyin", "2026-11-30T00:00:00+08:00", "manual:test", _ok_payload(1000, 100)))
     # 本周：xiaohongshu 0.16（above_baseline）；douyin 0.0（likes/engagement_rate/like_rate alert）
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p3", "xiaohongshu", "2026-12-29T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+          ("p3", "xiaohongshu", "2026-12-29T10:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 30, 10)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p3", "douyin", "2026-12-29T11:00:00+08:00", "f", _ok_payload(1000, 0)))
+          ("p3", "douyin", "2026-12-29T11:00:00+08:00", "manual:test", _ok_payload(1000, 0)))
     # 产出一槽：1 支成片 + 1 条分发 + 1 条 lesson
     _exec(db, "INSERT INTO assets (id, slug, type, stage, created_at, updated_at)"
               " VALUES (?,?,?,?,?,?)",

@@ -100,7 +100,7 @@ def _ok_payload(views, likes, comments=0, collects=0, shares=0):
 def _snap(db, iid, ts, views, likes):
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          (iid, "xiaohongshu", ts, "f", _ok_payload(views, likes, 20, 30, 10)))
+          (iid, "xiaohongshu", ts, "manual:test", _ok_payload(views, likes, 20, 30, 10)))
 
 
 def _seed_alert_week(db):

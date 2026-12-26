@@ -196,3 +196,122 @@ def test_console_ontology_endpoint(env):
         srv.shutdown()
         srv.server_close()
         th.join(timeout=5)
+
+def test_source_policy_derived_from_ontology():
+    policy = ontology.source_policy()
+    assert "fetch:<platform>" in policy["trusted_patterns"]
+    assert "manual:*" in policy["trusted_patterns"]
+    assert "demo:*" in policy["excluded_patterns"]
+    assert "seed:*" in policy["excluded_patterns"]
+    assert ontology.is_trusted_source("fetch:xiaohongshu", "xiaohongshu")
+    assert ontology.is_trusted_source("manual:operator", "douyin")
+    assert not ontology.is_trusted_source("fetch:xiaohongshu", "douyin")
+    assert not ontology.is_trusted_source("fetch:weibo", "xiaohongshu")
+    assert not ontology.is_trusted_source("demo:mock", "xiaohongshu")
+    assert not ontology.is_trusted_source("seed:1", "douyin")
+    assert not ontology.is_trusted_source("", "xiaohongshu")
+    assert not ontology.is_trusted_source(None, "xiaohongshu")
+    assert ontology.source_status("demo:mock", "xiaohongshu")["reason"] == "excluded_source"
+    assert ontology.source_status("fetch:weibo", "xiaohongshu")["reason"] == "untrusted_source"
+    assert ontology.source_status(None, "xiaohongshu")["reason"] == "missing_source"
+
+
+def test_untrusted_snapshot_sources_are_excluded_from_all_read_surfaces(env):
+    from mcp_server.content_loop import cadence, console, replay
+    db = env["db"]
+
+    def _exec(sql, params=()):
+        conn = sqlite3.connect(str(db))
+        try:
+            conn.execute(sql, params)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _ok(views, likes, comments=0, collects=0, shares=0):
+        return json.dumps({"status": "ok", "metrics": {
+            "views": views, "likes": likes, "comments": comments,
+            "collects": collects, "shares": shares,
+        }})
+
+    _exec(
+        "INSERT INTO content_items (id, slug, title, status, source_evidence, review,"
+        " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+        ("i1", "i1", "t", "published", "{}", "{}",
+         "2026-12-01T00:00:00+00:00", "2026-12-01T00:00:00+00:00"),
+    )
+    snaps = [
+        ("i1", "xiaohongshu", "2026-12-29T10:00:00+08:00", "fetch:xiaohongshu",
+         _ok(1000, 100, 20, 30, 10)),
+        ("i1", "xiaohongshu", "2026-12-30T10:00:00+08:00", "demo:mock",
+         _ok(1000, 500, 0, 0, 0)),
+        ("i1", "xiaohongshu", "2026-12-29T11:00:00+08:00", "seed:1",
+         json.dumps({"status": "error", "metrics": None})),
+        ("i1", "xiaohongshu", "2026-12-30T11:00:00+08:00", "fetch:douyin",
+         _ok(1000, 400, 0, 0, 0)),
+        ("i1", "douyin", "2026-12-29T12:00:00+08:00", "demo:mock",
+         _ok(1000, 300, 0, 0, 0)),
+        ("i1", "xiaohongshu", "2026-12-28T10:00:00+08:00", "demo:mock",
+         _ok(1000, 200, 0, 0, 0)),
+    ]
+    for row in snaps:
+        _exec(
+            "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+            " VALUES (?,?,?,?,?)",
+            row,
+        )
+
+    weekly = metrics.weekly_review("2026-12-30")
+    assert weekly["effect"]["snapshots"] == {"ok": 1, "error": 0}
+    assert list(weekly["effect"]["platforms"]) == ["xiaohongshu"]
+    p = weekly["effect"]["platforms"]["xiaohongshu"]
+    assert p["items"] == 1
+    assert p["engagement_rate_median"] == 0.16
+    assert weekly["quality"]["snapshot_ok_rate"] == 1.0
+    assert weekly["loop"]["snapshot_coverage"] == 1.0
+    win = weekly["source_policy"]["window"]
+    assert win["included_rows"] == 1
+    assert win["excluded_rows"] == 5
+    assert win["excluded_by_source"] == {
+        "demo:mock": 3, "fetch:douyin": 1, "seed:1": 1,
+    }
+    assert win["excluded_reasons"] == {"excluded_source": 4, "untrusted_source": 1}
+    assert weekly["source_policy"]["baseline"]["excluded_rows"] == 0
+
+    score = metrics.build_scorecard("2026-12-30")
+    assert score["source_policy"]["window"]["excluded_rows"] == 5
+    effect_rows = {
+        m["key"]: m for layer in score["layers"] if layer["key"] == "effect"
+        for m in layer["metrics"]
+    }
+    assert effect_rows["engagement_rate"]["value"] == 0.16
+    assert list(effect_rows["engagement_rate"]["platforms"]) == ["xiaohongshu"]
+    assert effect_rows["views"]["platforms"]["xiaohongshu"]["value"] == 1000
+
+    trend = metrics.build_trend(weeks=1, anchor="2026-12-30")
+    assert trend["weeks"][0]["source_policy"]["excluded_rows"] == 5
+    assert trend["source_policy"]["excluded_rows_total"] == 5
+    assert trend["platforms"] == ["xiaohongshu"]
+
+    report = weekly_report.build_weekly_report(anchor="2026-12-30", weeks=1)
+    assert report["source_policy"]["excluded_rows_total"] == 5
+    assert "已排除不可信快照 5 条" in report["markdown"]
+    assert report["platforms"][0]["latest"] == 0.16
+
+    view = console.content_item_view("i1")
+    assert list(view["metrics"]) == ["xiaohongshu"]
+    assert view["metrics"]["xiaohongshu"]["source"] == "fetch:xiaohongshu"
+    assert view["metrics"]["xiaohongshu"]["engagement_rate"] == 0.16
+
+    timeline = replay.build_timeline("i1")
+    metrics_events = [e for e in timeline["events"] if e["type"] == "metrics"]
+    assert len(metrics_events) == 1
+    assert metrics_events[0]["source"] == "fetch:xiaohongshu"
+    assert timeline["counts"]["metrics"] == 1
+
+    board_29 = cadence.build_cadence_board(day="2026-12-29")
+    slot = next(s for s in board_29["slots"] if s["key"] == "metrics_collected")
+    assert slot["status"] == "ok" and slot["value"] == 1
+    board_28 = cadence.build_cadence_board(day="2026-12-28")
+    slot28 = next(s for s in board_28["slots"] if s["key"] == "metrics_collected")
+    assert slot28["value"] == 0

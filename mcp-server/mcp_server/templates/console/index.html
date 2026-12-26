@@ -583,8 +583,13 @@
       ontoNote = " · 口径 知验台 " + (sc.ontology.domain || "") + " 发布 v" +
         (sc.ontology.publication_version || "") + "（" + String(sc.ontology.digest || "").slice(0, 12) + "…）";
     }
+    var sp = sc.source_policy || {};
+    var spWin = sp.window || {};
+    var sourceNote = " · 仅统计 fetch:<platform>/manual:* 快照，已排除不可信快照 " +
+      (spWin.excluded_rows || 0) + " 条";
     $("scorecard-meta").textContent = (sc.week_start || "") + " ~ " + (sc.week_end || "") +
-      " · 共 " + (counts.total || 0) + " 项指标 · 需关注 " + (counts.alerts || 0) + " 项" + ontoNote;
+      " · 共 " + (counts.total || 0) + " 项指标 · 需关注 " + (counts.alerts || 0) + " 项" +
+      ontoNote + sourceNote;
     var countsBox = $("scorecard-counts");
     countsBox.textContent = "";
     var byState = counts.by_state || {};
@@ -946,7 +951,8 @@
     var first = weeks[0];
     var last = weeks[weeks.length - 1];
     meta.textContent = "近 " + counts.weeks + " 周（" + first.week_start + " ~ " + last.week_end + "）· 有告警周 " +
-      (counts.weeks_with_alerts || 0) + "/" + counts.weeks + " · 告警合计 " + (counts.alerts_total || 0) + " 条";
+      (counts.weeks_with_alerts || 0) + "/" + counts.weeks + " · 告警合计 " + (counts.alerts_total || 0) + " 条" +
+      " · 已排除不可信快照 " + (((t.source_policy || {}).excluded_rows_total) || 0) + " 条";
     summary.appendChild(el("span", "chip " + (counts.latest_alerts ? "alert" : "healthy"),
       "当前周告警 " + (counts.latest_alerts || 0) + " 条"));
     if (counts.alerts_delta !== null && counts.alerts_delta !== undefined) {
@@ -1154,9 +1160,10 @@
           text = p + " · 播放 " + m.metrics.views + " · 赞 " + m.metrics.likes + " · 评 " +
             m.metrics.comments + " · 藏 " + m.metrics.collects + " · 转 " + m.metrics.shares +
             " · 互动率 " + (m.engagement_rate === null ? "—" : m.engagement_rate) +
-            " · " + (m.fetched_at || "");
+            " · 来源 " + (m.source || "—") + " · " + (m.fetched_at || "");
         } else {
-          text = p + " · 快照状态 " + (m.status || "error") + " · " + (m.fetched_at || "");
+          text = p + " · 快照状态 " + (m.status || "error") + " · 来源 " + (m.source || "—") +
+            " · " + (m.fetched_at || "");
         }
         ul2.appendChild(el("li", null, text));
       });

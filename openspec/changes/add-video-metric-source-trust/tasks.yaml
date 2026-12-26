@@ -1,0 +1,22 @@
+tasks:
+  - id: "1.1"
+    kind: implement
+    role: tide-implementer
+    change: add-video-metric-source-trust
+    files:
+      - mcp-server/mcp_server/content_loop/ontology.py
+      - mcp-server/mcp_server/content_loop/metrics.py
+      - mcp-server/mcp_server/content_loop/weekly_report.py
+      - mcp-server/mcp_server/content_loop/cadence.py
+      - mcp-server/mcp_server/content_loop/attribution.py
+      - mcp-server/mcp_server/content_loop/console.py
+      - mcp-server/mcp_server/content_loop/replay.py
+      - mcp-server/mcp_server/content_loop/collect.py
+      - mcp-server/mcp_server/templates/console/index.html
+      - mcp-server/tests/test_content_loop_ontology.py
+      - mcp-server/tests/test_content_loop_collect.py
+    acceptance:
+      - id: source-trust-tests-green
+        kind: command-succeeds
+        command: bash -c 'PYTHONPATH=mcp-server python -m pytest -q mcp-server/tests/test_content_loop_ontology.py mcp-server/tests/test_content_loop_metrics.py mcp-server/tests/test_content_loop_weekly_report.py mcp-server/tests/test_content_loop_console.py mcp-server/tests/test_content_loop_console_server.py mcp-server/tests/test_content_loop_attribution.py mcp-server/tests/test_content_loop_cadence.py mcp-server/tests/test_content_loop_replay.py mcp-server/tests/test_content_loop_collect.py'
+    cls: codeable

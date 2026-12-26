@@ -8,7 +8,7 @@ import json
 from datetime import datetime, timezone
 
 from ..db import database
-from . import store
+from . import ontology, store
 from .store import table_exists
 
 REPLAY_VERSION = 1
@@ -164,11 +164,14 @@ def build_timeline(item_id_or_slug, limit=DEFAULT_LIMIT) -> dict:
         n_metrics = 0
         if table_exists(conn, "metrics_snapshots"):
             rows = conn.execute(
-                """SELECT id AS snapshot_id, platform, fetched_at, payload
+                """SELECT id AS snapshot_id, platform, source, fetched_at, payload
                      FROM metrics_snapshots WHERE content_item_id = ?
                     ORDER BY fetched_at, id""",
                 (item_id,),
             ).fetchall()
+            rows = [
+                r for r in rows if ontology.is_trusted_source(r["source"], r["platform"])
+            ]
             n_metrics = len(rows)
             for r in rows:
                 payload = _payload_dict(r["payload"])
@@ -177,6 +180,7 @@ def build_timeline(item_id_or_slug, limit=DEFAULT_LIMIT) -> dict:
                     r["fetched_at"],
                     snapshot_id=r["snapshot_id"],
                     platform=r["platform"],
+                    source=r["source"],
                     status=payload.get("status"),
                     metrics=payload.get("metrics"),
                 )

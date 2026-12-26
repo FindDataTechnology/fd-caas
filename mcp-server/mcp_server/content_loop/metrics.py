@@ -387,14 +387,19 @@ def _slot_counts(conn, start, end) -> dict:
     else:
         res["leads_found"] = (False, 0)
 
-    # metrics_collected
+    # metrics_collected：只计本体 trust_levels 认可的来源（fetch:<platform>/manual:*）
     if table_exists(conn, "metrics_snapshots"):
-        rows = conn.execute("SELECT fetched_at, payload FROM metrics_snapshots").fetchall()
+        rows = conn.execute(
+            "SELECT fetched_at, platform, source, payload FROM metrics_snapshots"
+        ).fetchall()
+        trusted_rows = [
+            r for r in rows if ontology.is_trusted_source(r["source"], r["platform"])
+        ]
         res["metrics_collected"] = (
-            len(rows) > 0,
+            len(trusted_rows) > 0,
             sum(
                 1
-                for r in rows
+                for r in trusted_rows
                 if _in_window(_epoch(r["fetched_at"]), start, end)
                 and _payload_dict(r["payload"]).get("status") == "ok"
             ),
@@ -420,20 +425,36 @@ def _slot_counts(conn, start, end) -> dict:
 
 
 def _window_snapshots(conn, start, end):
-    """窗口内快照 → (ok_count, error_count, valid_rows)。
+    """窗口内可信快照 → (ok_count, error_count, valid_rows, rejected_rows)。
 
-    valid_rows: [{'item_id','platform','epoch','id','metrics'}]（仅合法 ok 快照）。
+    valid_rows: [{'item_id','platform','epoch','id','source','metrics'}]（仅合法 ok 快照）。
+    rejected_rows: 来源不在本体 trust_levels / 命中 excluded_sources 的窗口内快照，
+    只用于审计汇总，绝不参与成功率、中位数、告警或周报统计。
     """
     if not table_exists(conn, "metrics_snapshots"):
-        return 0, 0, []
+        return 0, 0, [], []
     rows = conn.execute(
-        "SELECT id, content_item_id, platform, fetched_at, payload FROM metrics_snapshots"
+        "SELECT id, content_item_id, platform, fetched_at, source, payload"
+        " FROM metrics_snapshots"
     ).fetchall()
     ok = error = 0
     valid = []
+    rejected = []
     for r in rows:
         ep = _epoch(r["fetched_at"])
         if not _in_window(ep, start, end):
+            continue
+        status = ontology.source_status(r["source"], r["platform"])
+        if not status["trusted"]:
+            rejected.append({
+                "id": r["id"],
+                "content_item_id": r["content_item_id"],
+                "platform": r["platform"],
+                "fetched_at": r["fetched_at"],
+                "source": r["source"],
+                "reason": status["reason"],
+                "pattern": status.get("pattern"),
+            })
             continue
         payload = _payload_dict(r["payload"])
         if payload.get("status") == "ok":
@@ -448,10 +469,11 @@ def _window_snapshots(conn, start, end):
                     "platform": r["platform"],
                     "epoch": ep,
                     "id": r["id"],
+                    "source": r["source"],
                     "metrics": m,
                 }
             )
-    return ok, error, valid
+    return ok, error, valid, rejected
 
 
 def _latest_per_item_platform(valid_rows) -> dict:
@@ -493,10 +515,10 @@ def weekly_review(anchor=None, now=None) -> dict:
         }
 
         # ── effect：快照 + 平台中位数 + 28 天回看基线 ──
-        ok_win, err_win, valid_win = _window_snapshots(conn, start_ep, end_ep)
+        ok_win, err_win, valid_win, rejected_win = _window_snapshots(conn, start_ep, end_ep)
         latest_win = _latest_per_item_platform(valid_win)
 
-        _, _, valid_back = _window_snapshots(
+        ok_back, err_back, valid_back, rejected_back = _window_snapshots(
             conn, start_ep - BASE_DAYS * 86400, start_ep
         )
         latest_back = _latest_per_item_platform(valid_back)
@@ -570,8 +592,10 @@ def weekly_review(anchor=None, now=None) -> dict:
         ok_items = set()
         if table_exists(conn, "metrics_snapshots"):
             for r in conn.execute(
-                "SELECT content_item_id, payload FROM metrics_snapshots"
+                "SELECT content_item_id, platform, source, payload FROM metrics_snapshots"
             ).fetchall():
+                if not ontology.is_trusted_source(r["source"], r["platform"]):
+                    continue
                 if _snapshot_metrics(_payload_dict(r["payload"])) is not None:
                     ok_items.add(r["content_item_id"])
         if published_ids:
@@ -629,6 +653,15 @@ def weekly_review(anchor=None, now=None) -> dict:
         "quality": quality,
         "loop": loop,
         "evaluations": evaluations,
+        "source_policy": {
+            **ontology.source_policy(),
+            "window": ontology.summarize_rejected_snapshots(
+                rejected_win, ok_win + err_win
+            ),
+            "baseline": ontology.summarize_rejected_snapshots(
+                rejected_back, ok_back + err_back
+            ),
+        },
     }
 
 # ── 指标体检（add-video-metrics-scorecard）──────────────────────────────────
@@ -718,8 +751,10 @@ def build_scorecard(anchor=None, now=None) -> dict:
 
     conn = database.get_connection()
     try:
-        _, _, valid_win = _window_snapshots(conn, start_ep, end_ep)
-        _, _, valid_back = _window_snapshots(conn, start_ep - BASE_DAYS * 86400, start_ep)
+        ok_win, err_win, valid_win, rejected_win = _window_snapshots(conn, start_ep, end_ep)
+        ok_back, err_back, valid_back, rejected_back = _window_snapshots(
+            conn, start_ep - BASE_DAYS * 86400, start_ep
+        )
     finally:
         conn.close()
 
@@ -856,6 +891,15 @@ def build_scorecard(anchor=None, now=None) -> dict:
         ],
         "evaluations": evaluations,
         "attention": attention,
+        "source_policy": {
+            **ontology.source_policy(),
+            "window": ontology.summarize_rejected_snapshots(
+                rejected_win, ok_win + err_win
+            ),
+            "baseline": ontology.summarize_rejected_snapshots(
+                rejected_back, ok_back + err_back
+            ),
+        },
     }
 
 
@@ -1002,6 +1046,7 @@ def build_trend(weeks=TREND_DEFAULT_WEEKS, anchor=None, now=None) -> dict:
                 "slots": {s["key"]: s["value"] for s in weekly["output"]["slots"]},
             },
             "snapshots": dict(weekly["effect"]["snapshots"]),
+            "source_policy": weekly["source_policy"]["window"],
             "platforms": platforms,
             "quality": dict(weekly["quality"]),
             "loop": dict(weekly["loop"]),
@@ -1035,6 +1080,21 @@ def build_trend(weeks=TREND_DEFAULT_WEEKS, anchor=None, now=None) -> dict:
         "weeks": entries,
         "platforms": sorted(all_platforms),
         "series": _trend_series(entries, all_platforms),
+        "source_policy": {
+            **ontology.source_policy(),
+            "excluded_rows_total": sum(
+                e["source_policy"]["excluded_rows"] for e in entries
+            ),
+            "latest": entries[-1]["source_policy"],
+            "weeks": [
+                {
+                    "week_start": e["week_start"],
+                    "included_rows": e["source_policy"]["included_rows"],
+                    "excluded_rows": e["source_policy"]["excluded_rows"],
+                }
+                for e in entries
+            ],
+        },
         "counts": {
             "weeks": len(entries),
             "weeks_with_alerts": sum(1 for e in entries if e["alerts_count"] > 0),

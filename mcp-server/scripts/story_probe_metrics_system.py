@@ -126,13 +126,13 @@ def _seed_week(db):
           (json.dumps({"outcome": "escalated"}),))
     # metrics ×2 ok（xiaohongshu 0.16；douyin 0.10）+ 1 error
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
-              " VALUES ('t1','xiaohongshu','2026-12-30T15:00:00+08:00','fixture',?)",
+              " VALUES ('t1','xiaohongshu','2026-12-30T15:00:00+08:00','manual:test',?)",
           (_ok(1000, 100, 20, 30, 10),))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
-              " VALUES ('t1','douyin','2026-12-30T15:00:00+08:00','fixture',?)",
+              " VALUES ('t1','douyin','2026-12-30T15:00:00+08:00','manual:test',?)",
           (_ok(500, 50),))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
-              " VALUES ('t2','douyin','2026-12-30T15:05:00+08:00','fixture',?)",
+              " VALUES ('t2','douyin','2026-12-30T15:05:00+08:00','manual:test',?)",
           (json.dumps({"status": "error"}),))
     # lessons ×2
     for nid, day in (("n1", "2026-12-30"), ("n2", "2026-12-31")):

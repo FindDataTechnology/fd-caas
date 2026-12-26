@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 
 from ..db import database
+from . import ontology
 from .store import decode_json, table_exists
 
 CADENCE_VERSION = 1
@@ -493,12 +494,17 @@ def _slot_counts(conn, start: float, end: float) -> dict:
         res["leads_found"] = (False, 0)
 
     if table_exists(conn, "metrics_snapshots"):
-        rows = conn.execute("SELECT fetched_at, payload FROM metrics_snapshots").fetchall()
+        rows = conn.execute(
+            "SELECT fetched_at, platform, source, payload FROM metrics_snapshots"
+        ).fetchall()
+        trusted_rows = [
+            r for r in rows if ontology.is_trusted_source(r["source"], r["platform"])
+        ]
         res["metrics_collected"] = (
-            len(rows) > 0,
+            len(trusted_rows) > 0,
             sum(
                 1
-                for r in rows
+                for r in trusted_rows
                 if _in_window(_epoch(r["fetched_at"]), start, end)
                 and _payload_dict(r["payload"]).get("status") == "ok"
             ),

@@ -12,6 +12,8 @@ import statistics
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 
+from . import ontology
+
 PUBLISHED_STATUSES = ("published", "engaging", "analyzed", "learned")
 METRIC_KEYS = ("views", "likes", "comments", "collects", "shares")
 RELATED_PHRASE = "相关（小样本，非因果）"
@@ -72,11 +74,15 @@ def select_eligible_items(conn, min_days: int = 2) -> list[dict]:
     eligible = []
     for row in rows:
         snaps = conn.execute(
-            "SELECT platform, fetched_at, payload FROM metrics_snapshots"
+            "SELECT platform, source, fetched_at, payload FROM metrics_snapshots"
             " WHERE content_item_id=? ORDER BY fetched_at ASC, id ASC",
             (row["id"],),
         ).fetchall()
-        ok_rows = [s for s in snaps if _is_ok_snapshot(_payload(s["payload"]))]
+        ok_rows = [
+            s for s in snaps
+            if ontology.is_trusted_source(s["source"], s["platform"])
+            and _is_ok_snapshot(_payload(s["payload"]))
+        ]
         days = sorted({str(s["fetched_at"])[:10] for s in ok_rows if s["fetched_at"]})
         if len(days) < min_days:
             continue
@@ -95,12 +101,14 @@ def select_eligible_items(conn, min_days: int = 2) -> list[dict]:
 def _latest_platform_rates(conn, item_id: str) -> dict:
     """每个平台最新一条 ok 快照的互动率（None 的平台不进 dict）。"""
     snaps = conn.execute(
-        "SELECT platform, fetched_at, id, payload FROM metrics_snapshots"
+        "SELECT platform, source, fetched_at, id, payload FROM metrics_snapshots"
         " WHERE content_item_id=? ORDER BY fetched_at ASC, id ASC",
         (item_id,),
     ).fetchall()
     latest_metrics = {}
     for s in snaps:
+        if not ontology.is_trusted_source(s["source"], s["platform"]):
+            continue
         payload = _payload(s["payload"])
         if not _is_ok_snapshot(payload):
             continue

@@ -110,7 +110,7 @@ def _seed(env):
         conn.execute(
             "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
             " VALUES (?,?,?,?,?)",
-            ("i-pub", "xiaohongshu", "2026-12-29T03:00:00+00:00", "probe",
+            ("i-pub", "xiaohongshu", "2026-12-29T03:00:00+00:00", "manual:test",
              json.dumps({"status": "ok",
                          "metrics": {"views": 1000, "likes": 100, "comments": 20,
                                      "collects": 30, "shares": 10}})),

@@ -70,7 +70,7 @@ def _seed_one_each(db):
           (json.dumps({"outcome": "escalated"}),))
     # metrics 1（也是 xiaohongshu 的合法 ok 快照 → 0.16）
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
-              " VALUES ('t1','xiaohongshu','2026-12-30T15:00:00+08:00','fixture',?)",
+              " VALUES ('t1','xiaohongshu','2026-12-30T15:00:00+08:00','manual:test',?)",
           (json.dumps({"status": "ok", "metrics": {"views": 1000, "likes": 100, "comments": 20,
                                                     "collects": 30, "shares": 10}}),))
     # lessons 1

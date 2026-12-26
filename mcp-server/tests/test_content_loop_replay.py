@@ -61,7 +61,7 @@ def _seed_full(db):
 
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("ci-1", "xiaohongshu", "2026-12-25T06:00:00+00:00", "fixture",
+          ("ci-1", "xiaohongshu", "2026-12-25T06:00:00+00:00", "manual:test",
            json.dumps({"status": "ok", "metrics": {"views": 100, "likes": 5, "comments": 2,
                                                     "collects": 1, "shares": 0}})))
     _exec(db, "INSERT INTO content_notes (id, kind, content_item_id, note, confidence, expires_at,"
@@ -151,7 +151,7 @@ def test_dirty_metrics_payload_does_not_raise(env):
           ("ci-db", "s-db", "脏数据", "idea", "2026-12-25 01:00:00", "2026-12-25 01:00:00"))
     _exec(env["db"], "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source,"
                      " payload) VALUES (?,?,?,?,?)",
-          ("ci-db", "xiaohongshu", "2026-12-25T06:00:00+00:00", "fixture", "not-json"))
+          ("ci-db", "xiaohongshu", "2026-12-25T06:00:00+00:00", "manual:test", "not-json"))
     out = replay.build_timeline("ci-db")
     met = [e for e in out["events"] if e["type"] == "metrics"]
     assert len(met) == 1 and met[0]["status"] is None and met[0]["metrics"] is None

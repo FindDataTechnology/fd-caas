@@ -103,16 +103,16 @@ def _seed_two_weeks(db):
     for iid in ("p1", "p2", "p3"):
         _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
                   " VALUES (?,?,?,?,?)",
-              (iid, "xiaohongshu", "2026-11-16T08:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+              (iid, "xiaohongshu", "2026-11-16T08:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 30, 10)))
     # 上一周（12-07）：p1/p2 快照，互动率 0.16，无告警（基线天数 21 < 28 → no_baseline）
     for iid in ("p1", "p2"):
         _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
                   " VALUES (?,?,?,?,?)",
-              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 30, 10)))
     # 当前周（12-14）：p3 点赞 50 → 互动率 0.11 < 0.112，3 条 alert
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "f", _ok_payload(1000, 50, 20, 30, 10)))
+          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "manual:test", _ok_payload(1000, 50, 20, 30, 10)))
 
 
 def _http(port, method, path, payload=None):

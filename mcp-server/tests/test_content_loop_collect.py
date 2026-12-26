@@ -328,3 +328,23 @@ def test_query_metrics_missing_table_returns_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DB_PATH", bare)
     assert collect.query_metrics() == []
     assert collect.list_comments() == []
+
+def test_metrics_collect_default_source_and_trust_flags(env):
+    raw = _load("metrics_xiaohongshu.json")
+    out = collect.collect_metrics(env["item_id"], "xiaohongshu", raw,
+                                  fetched_at="2026-12-26T03:00:00+00:00")
+    assert out["ok"] is True
+    rows = _rows(env["db"], "SELECT source FROM metrics_snapshots")
+    assert rows[0]["source"] == "manual:metrics_collect"
+    q = collect.query_metrics(content_item_id=env["item_id"])
+    assert q[0]["source_trusted"] is True
+    assert q[0]["source_reason"] == "ok"
+
+    demo = collect.collect_metrics(env["item_id"], "xiaohongshu", raw,
+                                   source="demo:mock",
+                                   fetched_at="2026-12-26T04:00:00+00:00")
+    assert demo["ok"] is True
+    q2 = collect.query_metrics(content_item_id=env["item_id"])
+    demo_row = next(r for r in q2 if r["id"] == demo["snapshot_id"])
+    assert demo_row["source_trusted"] is False
+    assert demo_row["source_reason"] == "excluded_source"

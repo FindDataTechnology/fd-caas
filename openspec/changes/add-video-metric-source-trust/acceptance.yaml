@@ -1,0 +1,14 @@
+story: us-cvl-metric-source-trust
+scenarios:
+  - id: acc-cvl-metric-source-trust-1
+    title: 来源策略只从本体 trust_levels/excluded_sources 推导
+    probe: mcp-server/tests/test_content_loop_ontology.py
+    case: test_source_policy_derived_from_ontology
+  - id: acc-cvl-metric-source-trust-2
+    title: demo/seed/错平台/未知来源不进入任何默认统计读面
+    probe: mcp-server/tests/test_content_loop_ontology.py
+    case: test_untrusted_snapshot_sources_are_excluded_from_all_read_surfaces
+  - id: acc-cvl-metric-source-trust-3
+    title: 采集默认 manual 来源且原始查询带信任标记
+    probe: mcp-server/tests/test_content_loop_collect.py
+    case: test_metrics_collect_default_source_and_trust_flags

@@ -108,7 +108,7 @@ def _seed_published_chain(env):
         conn.execute(
             "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
             " VALUES (?,?,?,?,?)",
-            ("i-pub", "xiaohongshu", "2026-12-29T03:00:00+00:00", "probe",
+            ("i-pub", "xiaohongshu", "2026-12-29T03:00:00+00:00", "manual:test",
              json.dumps({"status": "ok",
                          "metrics": {"views": 1000, "likes": 100, "comments": 20,
                                      "collects": 30, "shares": 10}})),
@@ -311,7 +311,7 @@ def test_view_latest_snapshot_and_non_ok(env):
         conn.execute(
             "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
             " VALUES (?,?,?,?,?)",
-            ("i-pub", "xiaohongshu", "2026-12-29T01:00:00+00:00", "old",
+            ("i-pub", "xiaohongshu", "2026-12-29T01:00:00+00:00", "manual:test",
              json.dumps({"status": "ok", "metrics": {"views": 100, "likes": 10, "comments": 1,
                                                      "collects": 1, "shares": 1}})),
         )
@@ -319,13 +319,13 @@ def test_view_latest_snapshot_and_non_ok(env):
         conn.execute(
             "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
             " VALUES (?,?,?,?,?)",
-            ("i-pub", "douyin", "2026-12-29T02:00:00+00:00", "probe",
+            ("i-pub", "douyin", "2026-12-29T02:00:00+00:00", "manual:test",
              json.dumps({"status": "error", "error": "login expired"})),
         )
         conn.execute(
             "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
             " VALUES (?,?,?,?,?)",
-            ("i-pub", "xiaohongshu", "2026-12-29T03:00:00+00:00", "new",
+            ("i-pub", "xiaohongshu", "2026-12-29T03:00:00+00:00", "manual:test",
              json.dumps({"status": "ok", "metrics": {"views": 1000, "likes": 100, "comments": 20,
                                                      "collects": 30, "shares": 10}})),
         )

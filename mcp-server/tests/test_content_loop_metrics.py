@@ -270,7 +270,7 @@ def _seed_week(db):
     # metrics_collected：1 条 ok 快照在周内（也是 effect 的数据）
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("t1", "xiaohongshu", "2026-12-30T15:00:00+08:00", "fixture",
+          ("t1", "xiaohongshu", "2026-12-30T15:00:00+08:00", "manual:test",
            json.dumps({"status": "ok", "metrics": {"views": 1000, "likes": 100, "comments": 20,
                                                     "collects": 30, "shares": 10}})))
 
@@ -366,7 +366,7 @@ def test_effect_latest_per_item_platform_error_and_zero_views(env):
           ("e1", "e1", "E1", "published", "2026-12-01T00:00:00+00:00", "2026-12-01T00:00:00+00:00"))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("e1", "xiaohongshu", "2026-12-29T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+          ("e1", "xiaohongshu", "2026-12-29T10:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 30, 10)))
     r1 = metrics.weekly_review("2026-12-30")
     assert r1["effect"]["platforms"]["xiaohongshu"]["items"] == 1
     assert r1["effect"]["platforms"]["xiaohongshu"]["engagement_rate_median"] == 0.16
@@ -374,14 +374,14 @@ def test_effect_latest_per_item_platform_error_and_zero_views(env):
     # 同 item 更新一条（views=2000, likes=100 → 0.05）→ 取最新
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("e1", "xiaohongshu", "2026-12-30T10:00:00+08:00", "f", _ok_payload(2000, 100)))
+          ("e1", "xiaohongshu", "2026-12-30T10:00:00+08:00", "manual:test", _ok_payload(2000, 100)))
     r2 = metrics.weekly_review("2026-12-30")
     assert r2["effect"]["platforms"]["xiaohongshu"]["engagement_rate_median"] == 0.05
 
     # error 快照 → snapshots.error==1，不进平台
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("e1", "xiaohongshu", "2026-12-30T11:00:00+08:00", "f",
+          ("e1", "xiaohongshu", "2026-12-30T11:00:00+08:00", "manual:test",
            json.dumps({"status": "error", "metrics": None})))
     r3 = metrics.weekly_review("2026-12-30")
     assert r3["effect"]["snapshots"] == {"ok": 2, "error": 1}
@@ -393,7 +393,7 @@ def test_effect_latest_per_item_platform_error_and_zero_views(env):
           ("e2", "e2", "E2", "published", "2026-12-01T00:00:00+00:00", "2026-12-01T00:00:00+00:00"))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("e2", "xiaohongshu", "2026-12-30T12:00:00+08:00", "f", _ok_payload(0, 0)))
+          ("e2", "xiaohongshu", "2026-12-30T12:00:00+08:00", "manual:test", _ok_payload(0, 0)))
     r4 = metrics.weekly_review("2026-12-30")
     p = r4["effect"]["platforms"]["xiaohongshu"]
     assert p["items"] == 2 and p["engagement_rate_median"] == 0.05
@@ -408,11 +408,11 @@ def test_effect_baseline_days_and_state(env):
     # 本周：0.16
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("w1", "xiaohongshu", "2026-12-29T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+          ("w1", "xiaohongshu", "2026-12-29T10:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 30, 10)))
     # 回看窗只有 2026-12-01（CST）→ days 27 → no_baseline
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("b1", "xiaohongshu", "2026-12-01T10:00:00+08:00", "f", _ok_payload(1000, 100)))
+          ("b1", "xiaohongshu", "2026-12-01T10:00:00+08:00", "manual:test", _ok_payload(1000, 100)))
     r1 = metrics.weekly_review("2026-12-30")
     p1 = r1["effect"]["platforms"]["xiaohongshu"]
     assert p1["baseline"] == {"median": 0.1, "days": 27}
@@ -423,7 +423,7 @@ def test_effect_baseline_days_and_state(env):
     # 再往前放 2026-11-30 00:00 CST（回看窗起点，含）→ days 28，基线 median 0.10，本周 0.16 → above_baseline
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("b2", "xiaohongshu", "2026-11-30T00:00:00+08:00", "f", _ok_payload(1000, 100)))
+          ("b2", "xiaohongshu", "2026-11-30T00:00:00+08:00", "manual:test", _ok_payload(1000, 100)))
     r2 = metrics.weekly_review("2026-12-30")
     p2 = r2["effect"]["platforms"]["xiaohongshu"]
     assert p2["baseline"] == {"median": 0.1, "days": 28}
@@ -457,13 +457,13 @@ def test_quality_rates(env):
     # 窗口内 2 ok + 1 error → snapshot_ok_rate = 2/3 → 0.6667
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("q1", "xiaohongshu", "2026-12-29T10:00:00+08:00", "f", _ok_payload(100, 10)))
+          ("q1", "xiaohongshu", "2026-12-29T10:00:00+08:00", "manual:test", _ok_payload(100, 10)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("q2", "xiaohongshu", "2026-12-29T11:00:00+08:00", "f", _ok_payload(100, 10)))
+          ("q2", "xiaohongshu", "2026-12-29T11:00:00+08:00", "manual:test", _ok_payload(100, 10)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("q2", "xiaohongshu", "2026-12-29T12:00:00+08:00", "f", json.dumps({"status": "error"})))
+          ("q2", "xiaohongshu", "2026-12-29T12:00:00+08:00", "manual:test", json.dumps({"status": "error"})))
     r = metrics.weekly_review("2026-12-30")
     assert r["quality"] == {"evidence_coverage": 0.5, "review_pass_rate": 0.5,
                             "snapshot_ok_rate": 0.6667}
@@ -483,7 +483,7 @@ def test_loop_snapshot_coverage_and_lessons_active(env):
           ("p2", "p2", "P2", "published", "2026-12-01T00:00:00+00:00", "2026-12-01T00:00:00+00:00"))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p1", "xiaohongshu", "2026-11-01T10:00:00+00:00", "f", _ok_payload(100, 10)))
+          ("p1", "xiaohongshu", "2026-11-01T10:00:00+00:00", "manual:test", _ok_payload(100, 10)))
     r = metrics.weekly_review("2026-12-30")
     assert r["loop"]["snapshot_coverage"] == 0.5  # p1 有 ok 快照（不限窗口），p2 无
 
@@ -644,20 +644,20 @@ def test_scorecard_effect_baseline_and_alert(env):
     # 回看窗：xiaohongshu 基线 0.10（两天，days=28）；douyin 基线 0.10
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p1", "xiaohongshu", "2026-11-30T00:00:00+08:00", "f", _ok_payload(1000, 100)))
+          ("p1", "xiaohongshu", "2026-11-30T00:00:00+08:00", "manual:test", _ok_payload(1000, 100)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p2", "xiaohongshu", "2026-12-01T10:00:00+08:00", "f", _ok_payload(1000, 100)))
+          ("p2", "xiaohongshu", "2026-12-01T10:00:00+08:00", "manual:test", _ok_payload(1000, 100)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p1", "douyin", "2026-11-30T00:00:00+08:00", "f", _ok_payload(1000, 100)))
+          ("p1", "douyin", "2026-11-30T00:00:00+08:00", "manual:test", _ok_payload(1000, 100)))
     # 本周：xiaohongshu 0.16（above_baseline）；douyin 0.0（alert）
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p3", "xiaohongshu", "2026-12-29T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+          ("p3", "xiaohongshu", "2026-12-29T10:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 30, 10)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p3", "douyin", "2026-12-29T11:00:00+08:00", "f", _ok_payload(1000, 0)))
+          ("p3", "douyin", "2026-12-29T11:00:00+08:00", "manual:test", _ok_payload(1000, 0)))
 
     r = metrics.build_scorecard("2026-12-30")
     layers = {l["key"]: {m["key"]: m for m in l["metrics"]} for l in r["layers"]}
@@ -775,16 +775,16 @@ def test_trend_multi_week_baseline_alert_and_read_only(env):
     for iid in ("p1", "p2", "p3"):
         _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
                   " VALUES (?,?,?,?,?)",
-              (iid, "xiaohongshu", "2026-11-16T08:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+              (iid, "xiaohongshu", "2026-11-16T08:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 30, 10)))
     # 上一周 12-07：p1/p2 快照，互动率 0.16，无告警
     for iid in ("p1", "p2"):
         _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
                   " VALUES (?,?,?,?,?)",
-              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 30, 10)))
     # 本周 12-14：p3 点赞 50 → 互动率 0.11 < 0.16*0.7=0.112，点赞数/点赞率/互动率 3 条告警
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "f", _ok_payload(1000, 50, 20, 30, 10)))
+          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "manual:test", _ok_payload(1000, 50, 20, 30, 10)))
     before = _table_counts(db)
     r = metrics.build_trend(weeks=2, anchor="2026-12-16")
     assert _table_counts(db) == before
@@ -856,23 +856,23 @@ def test_trend_series_two_platforms_and_single_week(env):
         for iid in ("p1", "p2"):
             _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
                       " VALUES (?,?,?,?,?)",
-                  (iid, platform, "2026-11-16T08:00:00+08:00", "f",
+                  (iid, platform, "2026-11-16T08:00:00+08:00", "manual:test",
                    _ok_payload(1000, 100, 20, 30, 10)))
     # 上周：xhs 0.16 / douyin 0.10
     for iid in ("p1", "p2"):
         _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
                   " VALUES (?,?,?,?,?)",
-              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 30, 10)))
         _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
                   " VALUES (?,?,?,?,?)",
-              (iid, "douyin", "2026-12-08T11:00:00+08:00", "f", _ok_payload(1000, 60, 20, 15, 5)))
+              (iid, "douyin", "2026-12-08T11:00:00+08:00", "manual:test", _ok_payload(1000, 60, 20, 15, 5)))
     # 本周：xhs 0.11（告警）/ douyin 0.13（高于基线 0.10）
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "f", _ok_payload(1000, 50, 20, 30, 10)))
+          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "manual:test", _ok_payload(1000, 50, 20, 30, 10)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p3", "douyin", "2026-12-15T11:00:00+08:00", "f", _ok_payload(1000, 100, 20, 20, 10)))
+          ("p3", "douyin", "2026-12-15T11:00:00+08:00", "manual:test", _ok_payload(1000, 100, 20, 20, 10)))
 
     r = metrics.build_trend(weeks=2, anchor="2026-12-16")
     series = {p["platform"]: p for p in r["series"]["platforms"]}

@@ -204,6 +204,8 @@ def _render_markdown(report) -> str:
         f"告警合计 {counts['alerts_total']} 条；本周 {latest_alerts} 条{delta_text}。",
         f"> 指标口径：知验台 `{report['ontology']['domain']}` · 模板 `{report['ontology']['template_name']}` v{report['ontology']['template_version']} · "
         f"发布 v{report['ontology']['publication_version']} · digest `{report['ontology']['digest'][:16]}…`",
+        f"> 来源信任：仅 `fetch:<platform>` / `manual:*` 快照入统计；已排除不可信快照 "
+        f"{report.get('source_policy', {}).get('excluded_rows_total', 0)} 条。",
         "",
         "## 本周结论",
         "",
@@ -278,6 +280,7 @@ def build_weekly_report(anchor=None, weeks=4, now=None) -> dict:
         "snapshots": latest["snapshots"],
         "platforms": platforms,
         "attention": latest["alerts"],
+        "source_policy": trend["source_policy"],
         "highlights": highlights,
         "risks": risks,
         "actions": actions,

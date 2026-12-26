@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+from functools import lru_cache
 import json
 import os
 import re
@@ -183,6 +184,90 @@ def document() -> dict:
         "metrics": metrics,
         "relationships": copy.deepcopy(payload.get("relationships") or []),
         "snapshot_sha256": sha,
+    }
+
+
+@lru_cache(maxsize=8)
+def _source_policy_for(_cache_key) -> dict:
+    metrics = metric_defs()
+    trusted = sorted({
+        pattern for metric in metrics
+        for pattern in (metric.get("trust_levels") or [])
+        if isinstance(pattern, str) and pattern != "internal_db"
+    })
+    excluded = sorted({
+        pattern for metric in metrics
+        for pattern in (metric.get("excluded_sources") or [])
+        if isinstance(pattern, str)
+    })
+    return {
+        "trusted_patterns": trusted,
+        "excluded_patterns": excluded,
+        "rule": "only trusted snapshot sources enter default stats, alerts and weekly reports",
+    }
+
+
+def source_policy() -> dict:
+    """Trust rules derived from the published metric definitions.
+
+    ``trust_levels`` on the snapshot metrics declare which snapshot sources are
+    allowed (``fetch:<platform>`` and ``manual:*``); ``excluded_sources`` names
+    patterns that must never enter default stats, alerts or weekly reports
+    (``demo:*``, ``seed:*``).  This is the single place both the read paths and
+    the audit summaries take their rules from.
+    """
+    path = snapshot_path()
+    try:
+        stat = path.stat()
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        key = (str(path), None, None)
+    return _source_policy_for(key)
+
+
+def _source_matches(pattern: str, source: str, platform: str | None = None) -> bool:
+    if pattern == "fetch:<platform>":
+        return bool(platform) and source == f"fetch:{platform}"
+    if pattern.endswith(":*"):
+        return source.startswith(pattern[:-1])
+    return source == pattern
+
+
+def source_status(source, platform: str | None = None) -> dict:
+    """Classify one ``metrics_snapshots.source`` against the ontology policy."""
+    value = "" if source is None else str(source).strip()
+    platform_value = str(platform).strip() if platform is not None else ""
+    if not value:
+        return {"trusted": False, "reason": "missing_source"}
+    for pattern in source_policy()["excluded_patterns"]:
+        if _source_matches(pattern, value, platform_value):
+            return {"trusted": False, "reason": "excluded_source", "pattern": pattern}
+    for pattern in source_policy()["trusted_patterns"]:
+        if _source_matches(pattern, value, platform_value):
+            return {"trusted": True, "reason": "ok", "pattern": pattern}
+    return {"trusted": False, "reason": "untrusted_source"}
+
+
+def is_trusted_source(source, platform: str | None = None) -> bool:
+    return bool(source_status(source, platform)["trusted"])
+
+
+def summarize_rejected_snapshots(rejected, included_rows: int = 0) -> dict:
+    """Summarize a rejected-row list from the read paths for reporting."""
+    by_source: dict[str, int] = {}
+    reasons: dict[str, int] = {}
+    for row in rejected or []:
+        source = row.get("source") if isinstance(row, dict) else None
+        reason = row.get("reason") if isinstance(row, dict) else None
+        source_key = str(source) if source not in (None, "") else "(missing)"
+        by_source[source_key] = by_source.get(source_key, 0) + 1
+        reason_key = str(reason or "untrusted_source")
+        reasons[reason_key] = reasons.get(reason_key, 0) + 1
+    return {
+        "included_rows": int(included_rows),
+        "excluded_rows": len(rejected or []),
+        "excluded_by_source": dict(sorted(by_source.items())),
+        "excluded_reasons": dict(sorted(reasons.items())),
     }
 
 

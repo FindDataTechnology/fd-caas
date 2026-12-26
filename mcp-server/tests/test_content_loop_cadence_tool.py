@@ -53,7 +53,7 @@ def _seed(path):
                 "VALUES (?,?,?,?,?,?)",
           ("th1", "i1", "xiaohongshu", "record", json.dumps({"outcome": "escalated"}), IN))
     _exec(path, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload) "
-                "VALUES (?,?,?,?,?)", ("i1", "xiaohongshu", IN, "adapter", json.dumps({"status": "ok"})))
+                "VALUES (?,?,?,?,?)", ("i1", "xiaohongshu", IN, "manual:test", json.dumps({"status": "ok"})))
     _exec(path, "INSERT INTO content_notes (id, kind, content_item_id, note, created_at) VALUES (?,?,?,?,?)",
           ("n1", "lesson", "i1", json.dumps({"k": 1}), IN))
     _exec(path, "INSERT INTO content_notes (id, kind, content_item_id, note, created_at) VALUES (?,?,?,?,?)",

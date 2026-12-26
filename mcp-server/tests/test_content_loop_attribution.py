@@ -30,7 +30,7 @@ def _add_snap(conn, item_id, platform, fetched_at, metrics, status="ok"):
     conn.execute(
         "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
         " VALUES (?,?,?,?,?)",
-        (item_id, platform, fetched_at, "test", json.dumps(payload)))
+        (item_id, platform, fetched_at, "manual:test", json.dumps(payload)))
 
 
 def _add_comments(conn, item_id, n, platform="xiaohongshu"):

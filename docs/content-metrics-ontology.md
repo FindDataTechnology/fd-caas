@@ -27,8 +27,23 @@
    脚本先校验再原子替换；校验失败不会修改旧快照。
 3. 跑 `PYTHONPATH=mcp-server python -m pytest -q mcp-server/tests/test_content_loop_ontology.py` 与内容链路测试。
 
+## 来源信任过滤（本体规则落到读面）
+
+- 规则只从已发布快照聚合：`trusted_patterns` = `fetch:<platform>` / `manual:*`（去掉 `internal_db`）；
+  `excluded_patterns` = `demo:*` / `seed:*`。`fetch:<platform>` 必须与快照行 `platform` 一致；
+  `demo:*`/`seed:*` 优先排除；空来源与未知来源 fail-closed。
+- 默认统计读面全部过滤非信任快照：`metrics.weekly_review` / `build_scorecard` / `build_trend`、
+  `weekly_report`、`cadence` 九槽 `metrics_collected`、`attribution`、`console` 单条最新指标、`replay` 时间线。
+  被排除的行保留在库中，仅计入审计字段：
+  - `weekly_review` / `build_scorecard` 顶层 `source_policy.window` 与 `.baseline`：
+    `included_rows`、`excluded_rows`、`excluded_by_source`、`excluded_reasons`；
+  - `build_trend` 顶层 `source_policy.excluded_rows_total` 与分周列表；周报 JSON 同步携带，Markdown 顶部写明排除条数；
+  - 控制台体检元信息显示「仅统计 fetch:<platform>/manual:* 快照，已排除不可信快照 N 条」，趋势显示排除总数，
+    单条详情指标显示来源。
+- 写入侧：`collect.collect_metrics` 缺省 source 记为 `manual:metrics_collect`；显式来源原样落库便于审计。
+  `query_metrics` 返回全量行并带 `source_trusted` / `source_reason`。
+
 ## 边界（不粉饰）
 
 - 指标定义来自知验台发布快照；`data_source_verified_at` 目前仍为 `null`，平台真实抓取未实测。
-- `trust_levels` 规定平台值只认 `fetch:<platform>` / `manual:*`；`excluded_sources` 排除 `demo:*`、`seed:*`。
-  本体层的约束不等于代码已经强制隔离演示数据——来源分级过滤仍需后续实现。
+- 来源过滤只作用于快照统计读面；评论/分发等其他表的来源真实性仍由各自适配器与实测流程保证。

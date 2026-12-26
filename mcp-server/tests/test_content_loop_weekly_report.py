@@ -60,16 +60,16 @@ def _seed_alert_week(db):
     for iid in ("p1", "p2", "p3"):
         _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
                   " VALUES (?,?,?,?,?)",
-              (iid, "xiaohongshu", "2026-11-16T08:00:00+08:00", "f",
+              (iid, "xiaohongshu", "2026-11-16T08:00:00+08:00", "manual:test",
                _ok_payload(1000, 100, 20, 30, 10)))
     for iid in ("p1", "p2"):
         _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
                   " VALUES (?,?,?,?,?)",
-              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "f",
+              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "manual:test",
                _ok_payload(1000, 100, 20, 30, 10)))
     _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
               " VALUES (?,?,?,?,?)",
-          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "f",
+          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "manual:test",
            _ok_payload(1000, 50, 20, 30, 10)))
 
 

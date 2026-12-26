@@ -136,7 +136,7 @@ def _seed_published(tmp, slug="pub-slug", item_id="i-pub", with_messages=True):
         conn.execute(
             "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
             " VALUES (?,?,?,?,?)",
-            (item_id, "xiaohongshu", "2026-12-29T03:00:00+00:00", "probe",
+            (item_id, "xiaohongshu", "2026-12-29T03:00:00+00:00", "manual:test",
              json.dumps({"status": "ok",
                          "metrics": {"views": 1000, "likes": 100, "comments": 20,
                                      "collects": 30, "shares": 10}})),

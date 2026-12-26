@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from ..db import database
 from . import metrics as metrics_core
-from . import replay, store
+from . import ontology, replay, store
 from .state import CONTENT_STATUSES
 
 CONSOLE_VERSION = 1
@@ -214,7 +214,7 @@ def _metrics_for_item(conn, item_id) -> dict:
     if not store.table_exists(conn, "metrics_snapshots"):
         return {}
     rows = conn.execute(
-        "SELECT platform, fetched_at, payload FROM metrics_snapshots "
+        "SELECT platform, source, fetched_at, payload FROM metrics_snapshots "
         "WHERE content_item_id = ? ORDER BY fetched_at DESC, id DESC",
         (item_id,),
     ).fetchall()
@@ -223,10 +223,14 @@ def _metrics_for_item(conn, item_id) -> dict:
         platform = r["platform"]
         if platform in out:
             continue
+        if not ontology.is_trusted_source(r["source"], platform):
+            continue
         payload = _payload_dict(r["payload"])
         status = payload.get("status")
         entry = {
             "platform": platform,
+            "source": r["source"],
+            "trusted": True,
             "fetched_at": r["fetched_at"],
             "status": status or "error",
             "metrics": None,
