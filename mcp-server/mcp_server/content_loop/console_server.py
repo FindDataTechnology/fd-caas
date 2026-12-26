@@ -1,7 +1,7 @@
-"""视频内容控制台 HTTP 服务（M12 / add-video-content-console）。只读，stdlib。
+"""视频内容控制台 HTTP 服务（M12 / add-video-content-console；add-video-console-actions 加本地管理动作）。
 
-路由（全 GET）：
-  /                               单页 HTML（templates/console/index.html）
+读路由（GET，只读）：
+  /                               单页 HTML（templates/console/index.html，注入本次会话令牌）
   /api/content/board              台账列表（content_board）
   /api/content/item/<id_or_slug>  单条详情（content_item_view）
   /api/content/weekly?anchor=     周复盘（M11 weekly_review）
@@ -10,15 +10,27 @@
   /api/content/platforms          平台健康读面（add-video-platform-adapters build_board）
   /media/<relpath>                downloads 根内静态托管（越界 403）
 
+写路由（POST，必须带 X-VAAS-Console-Token，与 server.console_token 一致）：
+  /api/content/review             审片结论（review_submit；passed=true 推 reviewed）
+  /api/content/reply/approve      批准并发送回复（engagement_reply；走回复闸静音/限流/真实 transport）
+  /api/content/reply/record       记录线程处置（engagement_record：replied / ignored / escalated）
+  /api/content/platforms/reset    解除平台熔断（platform_health_reset）
+  /api/content/platforms/probe    平台干跑探针（platform_health(probe=True)；不输入不发送）
+
 错误约定：未知路径 / 未知 id → 404 {"error":"not_found"}；非法 anchor → 400 {"error":"invalid_day"}；
-非法 limit → 400 {"error":"invalid_limit"}；媒体越界 → 403 {"error":"forbidden"}；非 GET → 405
-{"error":"method_not_allowed"}。
+非法 limit → 400 {"error":"invalid_limit"}；媒体越界 → 403 {"error":"forbidden"}；写路由缺/错令牌 →
+403 {"error":"forbidden"}；写请求体非 JSON 对象或缺必填 → 400 {"error":"invalid_body"}；对已知读路由
+发 POST 或对写路由发 GET → 405 {"error":"method_not_allowed"}。业务拒绝（核心函数返回 ok=false 且非
+not_found/unknown_platform）走 200 + 原样 JSON。
 """
 
 import argparse
+import hmac
+import html
 import json
 import mimetypes
 import os
+import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -27,9 +39,24 @@ from ..db import database
 from . import cadence, console, inbox
 from . import metrics as metrics_core
 from . import platform_health as platform_health_core
+from . import review as review_core
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
+TOKEN_HEADER = "X-VAAS-Console-Token"
+TOKEN_PLACEHOLDER = "__VAAS_CONSOLE_TOKEN__"
+MAX_BODY_BYTES = 64 * 1024
+
+WRITE_ROUTES = (
+    "/api/content/review",
+    "/api/content/reply/approve",
+    "/api/content/reply/record",
+    "/api/content/platforms/reset",
+    "/api/content/platforms/probe",
+)
+
+_READ_EXACT = ("/api/content/board", "/api/content/weekly", "/api/content/cadence",
+               "/api/content/inbox", "/api/content/platforms")
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "console" / "index.html"
 
@@ -105,12 +132,11 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
         path = parsed.path or "/"
         qs = parse_qs(parsed.query)
 
+        if path in WRITE_ROUTES:
+            return self._error(405, "method_not_allowed")
+
         if path == "/":
-            if not TEMPLATE_PATH.is_file():
-                return self._error(500, "template_missing")
-            return self._send_bytes(
-                200, TEMPLATE_PATH.read_bytes(), "text/html; charset=utf-8"
-            )
+            return self._serve_template()
 
         if path == "/api/content/board":
             status = _first(qs, "status") or None
@@ -170,6 +196,14 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
 
         return self._error(404, "not_found")
 
+    def _serve_template(self):
+        if not TEMPLATE_PATH.is_file():
+            return self._error(500, "template_missing")
+        text = TEMPLATE_PATH.read_text(encoding="utf-8")
+        token = html.escape(str(getattr(self.server, "console_token", "") or ""), quote=True)
+        text = text.replace(TOKEN_PLACEHOLDER, token)
+        return self._send_bytes(200, text.encode("utf-8"), "text/html; charset=utf-8")
+
     def _serve_media(self, raw):
         rel = unquote(raw)
         if "\x00" in rel:
@@ -194,11 +228,118 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
         )
         return self._send_bytes(200, body, ctype)
 
-    # ── 非 GET 一律 405 ──
+    # ── 写路由（POST + 本地会话令牌） ──
+    def _is_read_route(self, path):
+        return (
+            path == "/"
+            or path.startswith("/media/")
+            or path in _READ_EXACT
+            or path.startswith("/api/content/item/")
+        )
+
+    def _read_json_body(self):
+        raw_len = self.headers.get("Content-Length")
+        try:
+            length = int(raw_len if raw_len not in (None, "") else 0)
+        except ValueError:
+            raise ValueError("invalid_body")
+        if length <= 0 or length > MAX_BODY_BYTES:
+            raise ValueError("invalid_body")
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            raise ValueError("invalid_body")
+        if not isinstance(data, dict):
+            raise ValueError("invalid_body")
+        return data
+
+    def _send_result(self, result):
+        if isinstance(result, dict) and result.get("ok") is False and result.get("error") in (
+            "not_found", "unknown_platform"
+        ):
+            return self._send_json(404, result)
+        return self._send_json(200, result)
+
+    def do_POST(self):  # noqa: N802
+        try:
+            self._route_post()
+        except ValueError as exc:
+            if str(exc) == "invalid_body":
+                return self._error(400, "invalid_body")
+            return self._error(500, "internal_error")
+        except Exception:  # noqa: BLE001 - 不泄堆栈
+            return self._error(500, "internal_error")
+
+    def _route_post(self):
+        parsed = urlsplit(self.path)
+        path = parsed.path or "/"
+        if path not in WRITE_ROUTES:
+            if self._is_read_route(path):
+                return self._error(405, "method_not_allowed")
+            return self._error(404, "not_found")
+
+        supplied = self.headers.get(TOKEN_HEADER) or ""
+        expected = str(getattr(self.server, "console_token", "") or "")
+        if not expected or not hmac.compare_digest(
+            supplied.encode("utf-8"), expected.encode("utf-8")
+        ):
+            return self._error(403, "forbidden")
+
+        body = self._read_json_body()
+
+        if path == "/api/content/review":
+            item = _require_str(body, "item")
+            passed = body.get("passed")
+            if not isinstance(passed, bool):
+                raise ValueError("invalid_body")
+            reviewer = _optional_str(body, "reviewer") or "operator"
+            result = review_core.review_submit(
+                item, passed, issues=body.get("issues"), checks=body.get("checks"),
+                reviewer=reviewer, note=body.get("note"),
+            )
+            return self._send_result(result)
+
+        from ..tools import content_loop as tools  # 延迟导入，避免工具面注册循环依赖
+
+        if path == "/api/content/reply/approve":
+            thread_id = _require_str(body, "thread_id")
+            message_id = body.get("message_id")
+            if message_id is not None and (
+                isinstance(message_id, bool) or not isinstance(message_id, int)
+            ):
+                raise ValueError("invalid_body")
+            approved_by = _optional_str(body, "approved_by") or "operator"
+            result = tools.engagement_reply(
+                thread_id, message_id=message_id, approved_by=approved_by,
+                url=body.get("url"), now=body.get("now"),
+            )
+            return self._send_result(result)
+
+        if path == "/api/content/reply/record":
+            thread_id = _require_str(body, "thread_id")
+            outcome = _require_str(body, "outcome")
+            result = tools.engagement_record(thread_id, outcome, note=body.get("note"))
+            return self._send_result(result)
+
+        if path == "/api/content/platforms/reset":
+            platform = _require_str(body, "platform")
+            by = _optional_str(body, "by") or "operator"
+            result = tools.platform_health_reset(platform, by=by)
+            return self._send_result(result)
+
+        # /api/content/platforms/probe
+        platform = _require_str(body, "platform")
+        url = body.get("url")
+        if url is not None and not isinstance(url, str):
+            raise ValueError("invalid_body")
+        result = tools.platform_health(platform, probe=True, url=url)
+        return self._send_result(result)
+
+    # ── 其余非 GET/POST 一律 405 ──
     def _method_not_allowed(self):
         self._error(405, "method_not_allowed")
 
-    do_POST = _method_not_allowed
     do_PUT = _method_not_allowed
     do_DELETE = _method_not_allowed
     do_PATCH = _method_not_allowed
@@ -206,9 +347,26 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
     do_HEAD = _method_not_allowed
 
 
+def _require_str(body, key):
+    val = body.get(key)
+    if not isinstance(val, str) or not val.strip():
+        raise ValueError("invalid_body")
+    return val.strip()
+
+
+def _optional_str(body, key):
+    val = body.get(key)
+    if val is None:
+        return None
+    if not isinstance(val, str):
+        raise ValueError("invalid_body")
+    val = val.strip()
+    return val or None
+
+
 def create_console_server(db_path=None, downloads_root=None, host=DEFAULT_HOST,
-                          port=DEFAULT_PORT):
-    """创建只读控制台 HTTP 服务（ThreadingHTTPServer；port=0 由 OS 分配端口）。"""
+                          port=DEFAULT_PORT, token=None):
+    """创建本地视频内容控制台 HTTP 服务（port=0 由 OS 分配端口；token 缺省随机生成）。"""
     if db_path is not None:
         os.environ["VAAS_DB_PATH"] = str(db_path)
         database.DB_PATH = Path(db_path)
@@ -217,13 +375,15 @@ def create_console_server(db_path=None, downloads_root=None, host=DEFAULT_HOST,
     server = ThreadingHTTPServer((host, port), _ConsoleHandler)
     server.daemon_threads = True
     server.downloads_root = console._downloads_root()
+    server.console_token = token if token else secrets.token_urlsafe(18)
     return server
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m mcp_server.content_loop.console_server",
-        description="视频内容控制台（只读本地窗口：台账列表 / 详情 / 成片播放 / 闸口待办 / 周复盘 / 日节奏）",
+        description=("视频内容控制台（本地窗口：台账 / 详情 / 成片播放 / 闸口待办 / 周复盘 / 日节奏 / 平台健康；"
+                     "管理动作：审片、回复批准/记录、平台复位/干跑探针，页面内注入本地会话令牌）"),
     )
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)

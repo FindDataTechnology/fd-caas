@@ -1,0 +1,14 @@
+story: us-cvl-console-actions
+scenarios:
+  - id: acc-cvl-console-actions-1
+    title: 令牌门与审片动作（打回 / 通过 / 未知 / 重复）
+    probe: mcp-server/scripts/story_probe_console_actions.py
+    case: acc-cvl-console-actions-1
+  - id: acc-cvl-console-actions-2
+    title: 回复批准发送与记录处置
+    probe: mcp-server/scripts/story_probe_console_actions.py
+    case: acc-cvl-console-actions-2
+  - id: acc-cvl-console-actions-3
+    title: 平台熔断复位与干跑探针
+    probe: mcp-server/scripts/story_probe_console_actions.py
+    case: acc-cvl-console-actions-3

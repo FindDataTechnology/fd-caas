@@ -30,8 +30,10 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DB_PATH", db_path)
     monkeypatch.setattr(database, "VAAS_ROOT", tmp_path)
     monkeypatch.setenv("VAAS_DOWNLOADS_DIR", str(downloads))
+    monkeypatch.setenv("VAAS_COOKIE_DIR", str(tmp_path / "cookies"))
     database.init_schema(db_path)
-    return {"tmp": tmp_path, "db": db_path, "downloads": downloads}
+    return {"tmp": tmp_path, "db": db_path, "downloads": downloads,
+            "cookies": tmp_path / "cookies"}
 
 
 def _seed(env):
@@ -125,11 +127,14 @@ def _seed(env):
     return mp4
 
 
+TOKEN = "test-console-token"
+
+
 @pytest.fixture()
 def server(env):
     _seed(env)
     srv = console_server.create_console_server(
-        db_path=env["db"], downloads_root=env["downloads"], port=0
+        db_path=env["db"], downloads_root=env["downloads"], port=0, token=TOKEN
     )
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
@@ -149,6 +154,26 @@ def _get(port, path):
     headers = {k.lower(): v for k, v in resp.getheaders()}
     conn.close()
     return resp.status, headers, body
+
+
+def _post(port, path, payload=None, token=TOKEN, raw=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    headers = {}
+    body = None
+    if raw is not None:
+        body = raw
+        headers["Content-Type"] = "application/json"
+    elif payload is not None:
+        body = json.dumps(payload)
+        headers["Content-Type"] = "application/json"
+    if token is not None:
+        headers["X-VAAS-Console-Token"] = token
+    conn.request("POST", path, body=body, headers=headers)
+    resp = conn.getresponse()
+    data = resp.read()
+    status = resp.status
+    conn.close()
+    return status, (json.loads(data) if data else None)
 
 
 def _table_counts(db_path):
@@ -338,3 +363,194 @@ def test_cli_help():
     assert proc.returncode == 0, proc.stderr
     assert "--port" in proc.stdout
     assert "视频内容控制台" in proc.stdout
+
+
+# ─── add-video-console-actions：本地管理动作（令牌门 + 审片 / 回复 / 平台） ───
+
+
+def test_root_injects_console_token(server):
+    port = server.server_address[1]
+    status, headers, body = _get(port, "/")
+    assert status == 200
+    text = body.decode("utf-8")
+    assert f'name="vaas-console-token" content="{TOKEN}"' in text
+    assert "__VAAS_CONSOLE_TOKEN__" not in text
+    assert headers.get("cache-control") == "no-store"
+
+
+def test_post_requires_token_and_valid_body(server):
+    port = server.server_address[1]
+
+    status, data = _post(port, "/api/content/review",
+                         {"item": "i-pro", "passed": True}, token=None)
+    assert status == 403 and data == {"error": "forbidden"}
+
+    status, data = _post(port, "/api/content/review",
+                         {"item": "i-pro", "passed": True}, token="wrong")
+    assert status == 403 and data == {"error": "forbidden"}
+
+    status, data = _post(port, "/api/content/review", raw="not-json")
+    assert status == 400 and data == {"error": "invalid_body"}
+
+    status, data = _post(port, "/api/content/review", {"item": "i-pro"})
+    assert status == 400 and data == {"error": "invalid_body"}
+
+    status, data = _post(port, "/api/content/review",
+                         {"item": "i-pro", "passed": "yes"})
+    assert status == 400 and data == {"error": "invalid_body"}
+
+    status, data = _post(port, "/api/content/board", {})
+    assert status == 405 and data == {"error": "method_not_allowed"}
+
+    status, data = _post(port, "/api/content/nope", {})
+    assert status == 404 and data == {"error": "not_found"}
+
+    status, _, data = _get(port, "/api/content/review")
+    assert status == 405 and json.loads(data) == {"error": "method_not_allowed"}
+
+
+def test_review_action_transitions_item(server):
+    port = server.server_address[1]
+
+    status, data = _post(port, "/api/content/review", {
+        "item": "i-pro", "passed": False, "issues": ["字幕错字"], "reviewer": "operator",
+    })
+    assert status == 200 and data["ok"] is True and data["passed"] is False
+    assert data["status"] == "produced"
+    assert console.content_item_view("i-pro")["item"]["status"] == "produced"
+
+    status, data = _post(port, "/api/content/review", {
+        "item": "pro-slug", "passed": True, "reviewer": "operator",
+        "checks": {"copyright": True, "captions": True, "claims": True,
+                   "platform_policy": True},
+    })
+    assert status == 200 and data["ok"] is True and data["status"] == "reviewed"
+    detail = console.content_item_view("i-pro")
+    assert detail["item"]["status"] == "reviewed"
+    assert detail["review"]["passed"] is True
+    assert detail["review"]["reviewer"] == "operator"
+
+    status, data = _post(port, "/api/content/review", {
+        "item": "nope", "passed": True,
+    })
+    assert status == 404 and data["ok"] is False and data["error"] == "not_found"
+
+    status, data = _post(port, "/api/content/review", {
+        "item": "i-pro", "passed": True,
+    })
+    assert status == 200 and data["ok"] is False and data["error"] == "invalid_status"
+
+
+def test_reply_approve_and_record_actions(server, env):
+    from mcp_server.content_loop import reply
+
+    port = server.server_address[1]
+    calls = []
+
+    def fake_transport(platform, post_url, platform_comment_id, text, *, timeout=30):
+        calls.append((platform, post_url, platform_comment_id, text))
+        return {"platform_reply_id": "r-900", "via": "fake"}
+
+    reply.set_transport(fake_transport)
+    try:
+        status, data = _post(port, "/api/content/reply/approve", {
+            "thread_id": "t-1", "approved_by": "operator",
+        })
+        assert status == 200 and data["ok"] is True and data["sent"] is True
+        assert data["thread_status"] == "replied"
+        assert data["platform_reply_id"] == "r-900"
+        assert calls == [("xiaohongshu", "https://example.invalid/p/1", "c1", "私信聊")]
+    finally:
+        reply.set_transport(None)
+
+    conn = database.get_connection(env["db"])
+    try:
+        thread = conn.execute(
+            "SELECT status FROM comment_threads WHERE id = ?", ("t-1",)
+        ).fetchone()
+        assert thread["status"] == "replied"
+        msg = conn.execute(
+            "SELECT sent_at, approved_by FROM comment_messages"
+            " WHERE thread_id = ? AND direction = 'out'", ("t-1",)
+        ).fetchone()
+        assert msg["sent_at"] is not None and msg["approved_by"] == "operator"
+        sent_logs = conn.execute(
+            "SELECT COUNT(*) FROM reply_log WHERE thread_id = ? AND action = 'sent'",
+            ("t-1",),
+        ).fetchone()[0]
+        assert sent_logs == 1
+    finally:
+        conn.close()
+
+    status, data = _post(port, "/api/content/reply/record", {
+        "thread_id": "t-2", "outcome": "ignored", "note": "广告不处理",
+    })
+    assert status == 200 and data["ok"] is True and data["status"] == "ignored"
+    conn = database.get_connection(env["db"])
+    try:
+        assert conn.execute(
+            "SELECT status FROM comment_threads WHERE id = ?", ("t-2",)
+        ).fetchone()["status"] == "ignored"
+    finally:
+        conn.close()
+
+    status, data = _post(port, "/api/content/reply/record", {
+        "thread_id": "t-1", "outcome": "bogus",
+    })
+    assert status == 200 and data["ok"] is False and data["error"] == "invalid_outcome"
+
+    status, data = _post(port, "/api/content/reply/approve", {"thread_id": "nope"})
+    assert status == 404 and data["ok"] is False and data["error"] == "not_found"
+
+
+def test_platform_reset_and_probe_actions(server, env):
+    port = server.server_address[1]
+    for _ in range(3):
+        platform_health.record_failure("xiaohongshu", "api_changed", "boom")
+    assert platform_health.get_state("xiaohongshu")["status"] == "paused"
+
+    status, data = _post(port, "/api/content/platforms/reset", {
+        "platform": "xiaohongshu", "by": "operator",
+    })
+    assert status == 200 and data["ok"] is True and data["status"] == "healthy"
+    assert data["consecutive_failures"] == 0
+    assert data["last_reset_by"] == "operator"
+
+    status, data = _post(port, "/api/content/platforms/reset", {"platform": "weibo"})
+    assert status == 404 and data["ok"] is False and data["error"] == "unknown_platform"
+
+    account_dir = env["cookies"] / "xiaohongshu_uploader"
+    account_dir.mkdir(parents=True, exist_ok=True)
+    (account_dir / "account.json").write_text(json.dumps({
+        "cookies": [{"name": "web_session", "value": "probe-v1",
+                     "domain": ".xiaohongshu.com", "path": "/",
+                     "expires": 4102444800}],
+    }), encoding="utf-8")
+
+    calls = []
+
+    def fake_probe(platform, url, *, cookies, timeout, profile):
+        calls.append((platform, url))
+        return {"comments_seen": 2, "steps": {
+            "cookie": "ok", "comment_api": "ok", "comment_node": "ok",
+            "reply_button": "ok", "reply_input": "ok",
+        }}
+
+    platform_health.set_probe_driver(fake_probe)
+    try:
+        status, data = _post(port, "/api/content/platforms/probe", {
+            "platform": "xiaohongshu", "url": "https://example.invalid/p/1",
+        })
+        assert status == 200 and data["ok"] is True
+        assert data["platform"] == "xiaohongshu"
+        assert data["probe"]["steps"]["reply_input"] == "ok"
+        assert data["probe"]["comments_seen"] == 2
+        assert calls == [("xiaohongshu", "https://example.invalid/p/1")]
+        st = platform_health.get_state("xiaohongshu")
+        assert st["last_probe_result"]["ok"] is True
+        assert st["status"] == "healthy"
+    finally:
+        platform_health.set_probe_driver(None)
+
+    status, data = _post(port, "/api/content/platforms/probe", {"platform": "weibo"})
+    assert status == 404 and data["ok"] is False and data["error"] == "unknown_platform"

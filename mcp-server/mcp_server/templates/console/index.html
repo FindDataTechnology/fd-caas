@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="vaas-console-token" content="__VAAS_CONSOLE_TOKEN__">
 <title>视频内容控制台</title>
 <style>
   :root { color-scheme: light dark; --bg: #f6f7f9; --card: #ffffff; --ink: #1d2129; --muted: #6b7280; --line: #e5e7eb; --accent: #2563eb; --warn: #b45309; --ok: #047857; }
@@ -58,11 +59,20 @@
   .list li { border-left: 2px solid var(--line); padding-left: 8px; }
   .muted { color: var(--muted); }
   .error { background: #fee2e2; color: #991b1b; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+  #notice { background: var(--card); border: 1px solid var(--ok); color: var(--ok); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .actions button { font-size: 12px; padding: 3px 8px; }
+  .actions button.primary { border-color: var(--accent); color: var(--accent); }
+  .actions button.danger { border-color: var(--warn); color: var(--warn); }
+  .pf-actions { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .pf-actions button { font-size: 12px; padding: 3px 8px; }
+  .pf-actions button.danger { border-color: var(--warn); color: var(--warn); }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div id="error" class="error" hidden></div>
+<div id="notice" hidden></div>
 
 <header>
   <h1>视频内容控制台</h1>
@@ -115,7 +125,7 @@
   </main>
 </section>
 
-<p class="muted">只读窗口：审片 / 回复审批 / 状态推进等拍板动作请走 MCP 工具（如 review_submit、engagement_reply、content_item_update）。</p>
+<p class="muted">本机管理窗口：审片通过/打回、回复批准发送/忽略/升级、平台干跑探针/解除熔断会走本地会话令牌校验直接生效；状态推进与发布确认仍走 MCP 工具 / 发布确认闸。</p>
 
 <template id="tpl-video"><video controls preload="auto"></video></template>
 
@@ -131,11 +141,19 @@
   var PENDING_LABELS = { review: "待审片", confirm: "待确认发布" };
 
   var state = { inbox: null, bucket: null, currentId: null };
+  var tokenMeta = document.querySelector('meta[name="vaas-console-token"]');
+  var CONSOLE_TOKEN = tokenMeta ? (tokenMeta.getAttribute("content") || "") : "";
 
   function $(id) { return document.getElementById(id); }
 
   function showError(msg) {
     var box = $("error");
+    if (msg) { box.textContent = msg; box.hidden = false; }
+    else { box.textContent = ""; box.hidden = true; }
+  }
+
+  function showNotice(msg) {
+    var box = $("notice");
     if (msg) { box.textContent = msg; box.hidden = false; }
     else { box.textContent = ""; box.hidden = true; }
   }
@@ -170,6 +188,94 @@
       }
     });
     return parts.length ? ("?" + parts.join("&")) : "";
+  }
+
+  function postJSON(path, payload) {
+    return fetch(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-VAAS-Console-Token": CONSOLE_TOKEN
+      },
+      body: JSON.stringify(payload || {})
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok) {
+          var code = (data && data.error) || ("http_" + resp.status);
+          var err = new Error(code);
+          err.status = resp.status;
+          err.data = data;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function actionButton(label, cls, handler) {
+    var btn = el("button", cls || "", label);
+    btn.type = "button";
+    btn.addEventListener("click", function (e) {
+      if (e && e.stopPropagation) { e.stopPropagation(); }
+      handler(e);
+    });
+    return btn;
+  }
+
+  function runAction(path, payload, okText) {
+    showError("");
+    showNotice("");
+    return postJSON(path, payload).then(function (data) {
+      if (!data || data.ok === false) {
+        var code = (data && data.error) || "failed";
+        var extra = (data && (data.message || data.hint)) || "";
+        showError("操作未完成：" + code + (extra ? "（" + extra + "）" : ""));
+        return data;
+      }
+      var tag = data.status || data.thread_status || "ok";
+      showNotice(okText + " · " + tag);
+      loadAll();
+      if (state.currentId) { openItem(state.currentId); }
+      return data;
+    }).catch(function (err) {
+      showError("操作失败：" + err.message);
+      return null;
+    });
+  }
+
+  function reviewActions(itemId) {
+    var acts = el("div", "actions");
+    acts.appendChild(actionButton("通过审片", "primary", function () {
+      runAction("/api/content/review",
+        { item: itemId, passed: true, reviewer: "operator" }, "审片通过");
+    }));
+    acts.appendChild(actionButton("打回", "danger", function () {
+      var reason = window.prompt("填写打回原因（必填）");
+      if (!reason || !reason.trim()) { return; }
+      runAction("/api/content/review",
+        { item: itemId, passed: false, issues: [reason.trim()], reviewer: "operator" }, "已打回");
+    }));
+    return acts;
+  }
+
+  function replyActions(row) {
+    var acts = el("div", "actions");
+    if (row.message_id) {
+      acts.appendChild(actionButton("批准发送", "primary", function () {
+        runAction("/api/content/reply/approve",
+          { thread_id: row.thread_id, message_id: row.message_id, approved_by: "operator" },
+          "回复已发送");
+      }));
+    }
+    acts.appendChild(actionButton("忽略", "", function () {
+      runAction("/api/content/reply/record",
+        { thread_id: row.thread_id, outcome: "ignored" }, "已标记忽略");
+    }));
+    acts.appendChild(actionButton("升级", "danger", function () {
+      runAction("/api/content/reply/record",
+        { thread_id: row.thread_id, outcome: "escalated" }, "已升级线索");
+    }));
+    return acts;
   }
 
   // ── 状态筛选下拉 ──
@@ -254,6 +360,7 @@
         item.appendChild(el("div", null, (row.title || row.slug || row.id)));
         var small = el("small", null, [STATUS_LABELS[row.status] || row.status, row.slug || "", row.updated_at || ""].join(" · "));
         item.appendChild(small);
+        if (state.bucket === "review") { item.appendChild(reviewActions(row.id)); }
         item.addEventListener("click", function () { openItem(row.slug || row.id); });
       } else {
         var head = [row.platform || "", row.author || "", row.category || "", "升级"].join(" · ");
@@ -262,6 +369,7 @@
         if (state.bucket === "reply" && row.draft_text) {
           item.appendChild(el("div", "muted", "草稿：" + row.draft_text));
         }
+        if (state.bucket === "reply" && row.thread_id) { item.appendChild(replyActions(row)); }
         if (row.content_item_id) {
           item.addEventListener("click", function () { openItem(row.content_item_id); });
         }
@@ -393,6 +501,9 @@
     } else {
       box.appendChild(el("p", "muted", "还没有审片记录。"));
     }
+    if (item.status === "produced") {
+      box.appendChild(reviewActions(item.id));
+    }
 
     // 分发
     box.appendChild(el("h4", null, "分发"));
@@ -512,6 +623,17 @@
       card.appendChild(el("small", "", "platform profile v" + (pa.version === null || pa.version === undefined ? "?" : pa.version) +
         " · 最近验证 " + (pa.last_verified_at || "未验证")));
       if (p.hint) { card.appendChild(el("div", "hint", p.hint)); }
+      var pacts = el("div", "pf-actions");
+      pacts.appendChild(actionButton("干跑探针", "", function () {
+        runAction("/api/content/platforms/probe", { platform: p.platform }, "干跑探针完成");
+      }));
+      if (p.status === "paused" || (c.consecutive_failures || 0) > 0) {
+        pacts.appendChild(actionButton("解除熔断", "danger", function () {
+          runAction("/api/content/platforms/reset",
+            { platform: p.platform, by: "operator" }, "已解除熔断");
+        }));
+      }
+      card.appendChild(pacts);
       box.appendChild(card);
     });
   }
@@ -551,7 +673,7 @@
 
   // ── 事件绑定 ──
   initStatusFilter();
-  $("refresh").addEventListener("click", loadAll);
+  $("refresh").addEventListener("click", function () { showNotice(""); loadAll(); });
   $("apply").addEventListener("click", function () { loadBoard().catch(function (e) { showError(e.message); }); });
   $("search").addEventListener("keydown", function (e) {
     if (e.key === "Enter") { $("apply").click(); }

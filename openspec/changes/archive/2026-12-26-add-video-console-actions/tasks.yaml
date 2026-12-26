@@ -1,0 +1,50 @@
+# 机器可读任务计划（人类/主 Agent 直接实现，不经 Tide 泵派发）；tasks.md 是人读投影。
+# 判据约定：全部在 runCwd（= 本 change 的 worktree 根）下执行。
+tasks:
+  - id: "1.1"
+    kind: implement
+    role: tide-implementer
+    change: add-video-console-actions
+    files:
+      - mcp-server/mcp_server/content_loop/console_server.py
+      - mcp-server/mcp_server/templates/console/index.html
+    acceptance:
+      - id: console-server-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_console_server.py mcp-server/tests/test_content_loop_console.py
+    cls: codeable
+
+  - id: "1.2"
+    kind: implement
+    role: tide-implementer
+    change: add-video-console-actions
+    needs: ["1.1"]
+    files:
+      - mcp-server/tests/test_content_loop_console_server.py
+      - mcp-server/tests/test_content_loop_console.py
+      - mcp-server/scripts/story_probe_console_actions.py
+    acceptance:
+      - id: console-actions-tests-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests/test_content_loop_console_server.py mcp-server/tests/test_content_loop_console.py
+      - id: console-actions-probe-green
+        kind: command-succeeds
+        command: bash -c 'mcp-server/.venv/bin/python mcp-server/scripts/story_probe_console_actions.py all | grep -c "PROBE OK" | grep -q 3'
+    cls: codeable
+
+  - id: "1.3"
+    kind: implement
+    role: tide-implementer
+    change: add-video-console-actions
+    needs: ["1.2"]
+    files:
+      - product-blueprints/caas-video-loop.yaml
+      - openspec/changes/add-video-console-actions/acceptance.yaml
+    acceptance:
+      - id: blueprint-strict-ok
+        kind: command-succeeds
+        command: bash -c 'node ~/finddata/paas-tide-local-wt/scripts/check-product-blueprint.mjs --root . --strict product-blueprints/caas-video-loop.yaml'
+      - id: full-pytest-green
+        kind: command-succeeds
+        command: mcp-server/.venv/bin/python -m pytest -q mcp-server/tests
+    cls: codeable

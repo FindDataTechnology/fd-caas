@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 13
+version: 14
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -616,6 +616,59 @@ user_stories:
       changes: [add-video-content-console]
       repos: [fd-caas]
 
+  - id: us-cvl-console-actions
+    title: 控制台管理动作：在本地窗口里直接审片、审批回复、复位与探针平台
+    as_a: r-operator
+    i_want: >-
+      在视频内容控制台里直接点「通过审片 / 打回」「批准发送 / 忽略 / 升级」「干跑探针 / 解除熔断」，
+      不用切到 MCP 工具或命令行
+    so_that: >-
+      每天的两个闸（审片闸、回复闸）和平台异常处置都在同一个本地窗口里拍板，动作立刻反映到台账与待办
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-console-actions-1
+        given: >-
+          create_console_server(..., token="test-console-token") 起的本地控制台（port=0），台账里有一条
+          produced 的 content_item（i-pro / pro-slug）
+        when: >-
+          不带令牌 / 带错令牌 POST /api/content/review；带正确令牌先提交 passed=false + issues=["字幕错字"]，
+          再提交 passed=true + reviewer="operator"；最后对未知 id 与已 reviewed 的条目再提交 passed=true；
+          另外对读路由发 POST、对写路由发 GET
+        then: >-
+          无/错令牌 403 {"error":"forbidden"}，坏 JSON / 缺 passed 400 {"error":"invalid_body"}，读路由 POST 与
+          写路由 GET 均 405 {"error":"method_not_allowed"}；打回 200 ok=true 且状态保持 produced、review.issues
+          落库；通过 200 ok=true 且状态推 reviewed、review.reviewer=="operator"；未知 id 404
+          {"ok":false,"error":"not_found"}；重复通过 200 ok=false error=="invalid_status"；首页 HTML 注入
+          会话令牌（无占位符残留）且含「通过审片」「打回」「批准发送」「干跑探针」「解除熔断」
+      - id: acc-cvl-console-actions-2
+        given: >-
+          一条 published content_item + distribution url 与两条线程（t-1 pending_review 带未发草稿，t-2
+          escalated），注入假 reply transport 返回 {"platform_reply_id":"r-900"}
+        when: >-
+          带令牌 POST /api/content/reply/approve {thread_id:"t-1", approved_by:"operator"}；再 POST
+          /api/content/reply/record 对 t-2 outcome="ignored"、对 t-1 outcome="bogus"、对未知线程
+        then: >-
+          批准 200 ok=true sent=true thread_status=="replied" platform_reply_id=="r-900"，transport 收到
+          ("xiaohongshu", distribution url, "c1", 草稿正文)，comment_threads.status=replied、
+          comment_messages sent_at 非空且 approved_by=operator、reply_log 有 1 条 action=sent；record ignored
+          200 ok=true 且线程 ignored；非法 outcome 200 ok=false error=="invalid_outcome"；未知线程 404
+          {"ok":false,"error":"not_found"}；缺令牌 403
+      - id: acc-cvl-console-actions-3
+        given: >-
+          platform_health 里 xiaohongshu 连续失败 3 次已 paused，且 VAAS_COOKIE_DIR 下有有效 account.json；
+          注入假探针 driver 返回 steps 全 ok / comments_seen=2
+        when: >-
+          带令牌 POST /api/content/platforms/reset {platform:"xiaohongshu", by:"operator"}；再 POST
+          /api/content/platforms/probe {platform:"xiaohongshu", url:...}；最后对未知平台 weibo 调 reset 与 probe
+        then: >-
+          reset 200 ok=true status=="healthy" consecutive_failures==0 last_reset_by=="operator"；probe 200
+          ok=true probe.steps.reply_input=="ok" comments_seen==2 且 last_probe_result.ok=true、status 仍
+          healthy；未知平台 reset/probe 均 404 {"ok":false,"error":"unknown_platform"}
+    links:
+      changes: [add-video-console-actions]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -706,3 +759,13 @@ history:
       可覆盖，坏配置回退默认）+ content_loop/platform_health.py（platform_health 表、连续失败达阈值熔断并在抓取/回复前
       返回 platform_paused、cookie 过期检查、干跑探针不发送、失败分类）+ 本地工具 platform_health /
       platform_health_reset（stdio 55 → 57，hosted 保持 23）+ 控制台 /api/content/platforms 与「平台健康」面板。
+  - version: 14
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-console-actions（控制台管理动作）并挂 change add-video-console-actions：
+      console_server 新增 5 个 POST 写路由（/api/content/review 审片通过/打回、/api/content/reply/approve
+      批准发送、/api/content/reply/record 忽略/升级、/api/content/platforms/reset 解除熔断、
+      /api/content/platforms/probe 干跑探针），全部要求 X-VAAS-Console-Token（启动生成、注入首页 meta，
+      缺/错令牌 403，坏体 400）；复用 review_submit / engagement_reply / engagement_record /
+      platform_health_reset / platform_health(probe=True) 既有闸口与审计；模板在闸口待办、详情审片、
+      平台健康卡片上给出动作按钮与结果提示；不新增 MCP 工具、不改 schema。
