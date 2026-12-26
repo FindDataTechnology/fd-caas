@@ -945,3 +945,109 @@ def build_scorecard(anchor=None, now=None) -> dict:
         "evaluations": evaluations,
         "attention": attention,
     }
+
+
+# ── 多周指标趋势（add-video-metrics-trend）──────────────────────────────────
+# 以 anchor 所在自然周为终点，按时间升序回看 N 周：每周复用 weekly_review +
+# build_scorecard，输出产出/质量/效果/闭环摘要、效果层平台中位数与状态、
+# 告警明细与告警数变化。只读、确定性、不新增阈值。
+
+TREND_VERSION = 1
+TREND_DEFAULT_WEEKS = 4
+TREND_MAX_WEEKS = 12
+
+
+def _trend_validate_weeks(weeks) -> int:
+    if isinstance(weeks, bool) or not isinstance(weeks, int):
+        raise ValueError("invalid_weeks")
+    if weeks < 1 or weeks > TREND_MAX_WEEKS:
+        raise ValueError("invalid_weeks")
+    return weeks
+
+
+def build_trend(weeks=TREND_DEFAULT_WEEKS, anchor=None, now=None) -> dict:
+    """多周指标趋势读面：时间升序返回每周四层摘要、效果层平台状态与告警。只读。"""
+    weeks = _trend_validate_weeks(weeks)
+    now_dt = _parse_now(now)
+    w = week_window(anchor, now=now_dt)
+    anchor_week_start = date.fromisoformat(w["week_start"])
+    anchor_ws = w["week_start"]
+
+    entries = []
+    all_platforms = set()
+    for offset in range(weeks - 1, -1, -1):
+        week_start = anchor_week_start - timedelta(days=7 * offset)
+        ws = week_start.isoformat()
+        weekly = weekly_review(anchor=ws, now=now_dt)
+        score = build_scorecard(anchor=ws, now=now_dt)
+
+        effect_layer = next(l for l in score["layers"] if l["key"] == "effect")
+        effect_rows = {m["key"]: m for m in effect_layer["metrics"]}
+        views_by_platform = effect_rows["views"].get("platforms") or {}
+
+        platforms = {}
+        for name in sorted(weekly["effect"]["platforms"]):
+            pw = weekly["effect"]["platforms"][name]
+            pv = views_by_platform.get(name) or {}
+            platforms[name] = {
+                "items": pw["items"],
+                "engagement_rate_median": pw["engagement_rate_median"],
+                "baseline_median": pw["baseline"]["median"],
+                "baseline_days": pw["baseline"]["days"],
+                "state": pw["state"],
+                "views_median": pv.get("value"),
+                "views_state": pv.get("state"),
+            }
+            all_platforms.add(name)
+
+        out_counts = weekly["output"]["counts"]
+        entries.append({
+            "week_start": weekly["week_start"],
+            "week_end": weekly["week_end"],
+            "is_anchor_week": ws == anchor_ws,
+            "output": {
+                "slots_ok": out_counts["ok"],
+                "slots_total": out_counts["slots_total"],
+                "slots": {s["key"]: s["value"] for s in weekly["output"]["slots"]},
+            },
+            "snapshots": dict(weekly["effect"]["snapshots"]),
+            "platforms": platforms,
+            "quality": dict(weekly["quality"]),
+            "loop": dict(weekly["loop"]),
+            "by_state": dict(score["counts"]["by_state"]),
+            "alerts_count": score["counts"]["alerts"],
+            "alerts": [
+                {
+                    "metric": ev["metric"],
+                    "metric_name": ev["metric_name"],
+                    "scope": ev["scope"],
+                    "display": ev["display"],
+                    "value": ev["value"],
+                    "band": ev["band"],
+                    "baseline_median": ev["baseline_median"],
+                    "baseline_days": ev["baseline_days"],
+                }
+                for ev in score["attention"]
+            ],
+        })
+
+    latest_alerts = entries[-1]["alerts_count"]
+    previous_alerts = entries[-2]["alerts_count"] if len(entries) > 1 else None
+    alerts_delta = (
+        latest_alerts - previous_alerts if previous_alerts is not None else None
+    )
+    return {
+        "version": TREND_VERSION,
+        "anchor": w["anchor"],
+        "weeks_requested": weeks,
+        "weeks": entries,
+        "platforms": sorted(all_platforms),
+        "counts": {
+            "weeks": len(entries),
+            "weeks_with_alerts": sum(1 for e in entries if e["alerts_count"] > 0),
+            "alerts_total": sum(e["alerts_count"] for e in entries),
+            "latest_alerts": latest_alerts,
+            "previous_alerts": previous_alerts,
+            "alerts_delta": alerts_delta,
+        },
+    }

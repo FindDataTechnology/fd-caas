@@ -361,7 +361,8 @@ def test_template_offline_guards():
     for needle in ("视频内容控制台", "<video", "闸口待办", "本周复盘", "舰队日节奏", "平台健康", "待审片",
                    "待确认发布", "待审回复", "已升级线索", "通过审片", "打回", "批准发送",
                    "忽略", "升级", "干跑探针", "解除熔断", "采集全部", "同步记录", "指标体系体检",
-                   "需要关注", "vaas-console-token",
+                   "需要关注", "多周指标趋势", "切换周次", "回到本周", "效果层（平台互动率中位数）",
+                   "需关注告警", "vaas-console-token",
                    "__VAAS_CONSOLE_TOKEN__"):
         assert needle in text, needle
     assert "http://" not in text
@@ -374,6 +375,8 @@ def test_template_offline_guards():
     assert "/api/content/platforms" in text
     assert "/api/content/sync/history" in text
     assert "/api/content/scorecard" in text
+    assert "/api/content/trend" in text
+    assert "week-anchor" in text and "trend-rows" in text
     for action_path in ("/api/content/review", "/api/content/reply/approve",
                         "/api/content/reply/record", "/api/content/platforms/reset",
                         "/api/content/platforms/probe", "/api/content/sync"):

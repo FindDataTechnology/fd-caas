@@ -572,6 +572,18 @@ def metrics_scorecard(anchor: Optional[str] = None) -> dict:
         return {"ok": False, "error": code}
 
 
+def metrics_trend(weeks: int = 4, anchor: Optional[str] = None) -> dict:
+    """多周指标趋势（自然周，时间升序，1..12 周）：每周四层指标摘要、效果层平台互动率/播放中位数与
+    基线状态、告警明细与告警数变化。只读；口径复用周复盘与指标体检。"""
+    try:
+        return {"ok": True, **metrics_core.build_trend(weeks=weeks, anchor=anchor)}
+    except ValueError as exc:
+        code = str(exc)
+        if code not in ("invalid_day", "invalid_now", "invalid_weeks"):
+            raise
+        return {"ok": False, "error": code}
+
+
 # ─── M2 add-video-content-attribution：确定性归因 v0（2 工具） ────────────────
 
 

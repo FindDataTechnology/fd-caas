@@ -6,6 +6,7 @@
   /api/content/item/<id_or_slug>  单条详情（content_item_view）
   /api/content/weekly?anchor=     周复盘（M11 weekly_review）
   /api/content/scorecard?anchor=  指标体检（24 指标四层 scorecard + 基线判定）
+  /api/content/trend?weeks=&anchor=  多周指标趋势（1..12 周，默认 4；时间升序）
   /api/content/cadence?day=       舰队日节奏 9 槽（M10 build_cadence_board）
   /api/content/inbox?limit=       闸口待办（M8 build_inbox）
   /api/content/platforms          平台健康读面（add-video-platform-adapters build_board）
@@ -62,7 +63,7 @@ WRITE_ROUTES = (
 
 _READ_EXACT = ("/api/content/board", "/api/content/weekly", "/api/content/cadence",
                "/api/content/inbox", "/api/content/platforms", "/api/content/sync/history",
-               "/api/content/scorecard")
+               "/api/content/scorecard", "/api/content/trend")
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "console" / "index.html"
 
@@ -126,7 +127,7 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             code = str(exc)
             if code == "not_found":
                 self._error(404, "not_found")
-            elif code in ("invalid_limit", "invalid_day"):
+            elif code in ("invalid_limit", "invalid_day", "invalid_weeks"):
                 self._error(400, code)
             else:
                 self._error(500, "internal_error")
@@ -180,6 +181,26 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 if str(exc) == "invalid_day":
                     return self._error(400, "invalid_day")
+                raise
+            return self._send_json(200, data)
+
+        if path == "/api/content/trend":
+            anchor = _first(qs, "anchor") or None
+            raw_weeks = _first(qs, "weeks")
+            weeks = None
+            if raw_weeks is not None and raw_weeks != "":
+                try:
+                    weeks = int(raw_weeks)
+                except ValueError:
+                    return self._error(400, "invalid_weeks")
+            try:
+                data = metrics_core.build_trend(
+                    weeks=metrics_core.TREND_DEFAULT_WEEKS if weeks is None else weeks,
+                    anchor=anchor,
+                )
+            except ValueError as exc:
+                if str(exc) in ("invalid_day", "invalid_weeks"):
+                    return self._error(400, str(exc))
                 raise
             return self._send_json(200, data)
 

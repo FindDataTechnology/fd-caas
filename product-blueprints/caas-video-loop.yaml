@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 17
+version: 18
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -823,6 +823,53 @@ user_stories:
       changes: [add-video-metrics-scorecard]
       repos: [fd-caas]
 
+  - id: us-cvl-metrics-trend
+    title: 多周指标趋势：近 N 周周次对比、告警增减与控制台周次切换
+    as_a: r-operator
+    i_want: >-
+      在控制台与 metrics_trend 工具里看到近 N 周（默认 4、最多 12）每周的四层指标摘要与需关注告警，
+      能比较本周与上周告警是收敛还是扩大，并用日期切换周次同时刷新周复盘、体检与趋势三块读面
+    so_that: >-
+      持续迭代不只看到本周单点快照，而是能沿自然周看到质量、闭环与效果层走势和告警变化，判断迭代是否有效
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-metrics-trend-1
+        given: >-
+          空库（content_items / metrics_snapshots / content_notes 均无行）
+        when: >-
+          调 metrics_trend(weeks=2, anchor="2026-12-30")、非法 weeks（0/13/True/"4"）与非法 anchor "bad"；
+          重复调用并比较各表行数
+        then: >-
+          ok=true、返回按时间升序 2 周（2026-12-21、2026-12-28，仅后者 is_anchor_week=true）、每周 24 指标
+          by_state={"no_value":24}、0 告警、platforms={}、alerts_delta=0；非法 weeks 均 {"ok":false,
+          "error":"invalid_weeks"}、非法 anchor {"ok":false,"error":"invalid_day"}；重复调用一致；各表行数不变
+      - id: acc-cvl-metrics-trend-2
+        given: >-
+          published 内容 3 条；xiaohongshu 基线快照 2026-11-16 起 0.16、上一周 2026-12-08 快照 0.16、
+          当前周 2026-12-15 点赞 50（互动率 0.11）
+        when: >-
+          调 metrics_trend(weeks=2, anchor="2026-12-16") 两次
+        then: >-
+          返回 2026-12-07 与 2026-12-14 两周；上一周 0 告警且 xiaohongshu no_baseline（baseline_days=21）；
+          当前周 3 条告警（likes / engagement_rate / like_rate，互动率展示 11.0%、基线带 [0.112,0.208]）、
+          xiaohongshu alert（baseline_days=28、baseline_median=0.16）；counts weeks=2、weeks_with_alerts=1、
+          alerts_total=3、latest_alerts=3、previous_alerts=0、alerts_delta=3；两次一致；不写表
+      - id: acc-cvl-metrics-trend-3
+        given: >-
+          同场景 2 的库；console_server.create_console_server(..., token="probe-trend-token")（port=0）
+        when: >-
+          GET /、GET /api/content/trend?weeks=2&anchor=2026-12-16、GET /api/content/trend?anchor=2026-12-16、
+          GET ...?anchor=bad-day、GET ...?weeks=0|13|abc、POST /api/content/trend；比较请求前后各表行数
+        then: >-
+          首页 200 且含「多周指标趋势」「切换周次」「回到本周」「需关注告警」/api/content/trend 与渲染容器；
+          trend 接口 200 与模块 build_trend 口径一致且 latest_alerts=3 / alerts_delta=3，缺省 weeks=4；
+          非法 anchor 400 {"error":"invalid_day"}、非法 weeks 400 {"error":"invalid_weeks"}；POST 405
+          {"error":"method_not_allowed"}；各表行数不变
+    links:
+      changes: [add-video-metrics-trend]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -947,3 +994,11 @@ history:
       metrics.build_scorecard 汇总四层 24 指标（当前值 / 判定状态 / 效果层按平台 28 天基线带 / attention 告警），
       新增本地工具 metrics_scorecard（stdio 59 → 60，hosted 保持 23）；控制台新增 GET /api/content/scorecard
       与首页「指标体系体检」区块（四层指标卡片、状态计数、需要关注列表）。
+  - version: 18
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-metrics-trend（多周指标趋势）并挂 change add-video-metrics-trend：
+      metrics.build_trend 以自然周为粒度回看近 N 周（默认 4、上限 12）每周四层摘要 / 平台互动率中位数与状态 /
+      告警数与告警明细，汇总 weeks_with_alerts / alerts_total / latest_alerts / previous_alerts / alerts_delta；
+      新增本地工具 metrics_trend（stdio 60 → 61，hosted 保持 23，content-loop 组 31）；控制台新增
+      GET /api/content/trend 与「多周指标趋势」区块及周次切换控件（weekly / scorecard / trend 共用 anchor）。

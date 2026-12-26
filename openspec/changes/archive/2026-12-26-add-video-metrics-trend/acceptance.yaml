@@ -1,0 +1,14 @@
+story: us-cvl-metrics-trend
+scenarios:
+  - id: acc-cvl-metrics-trend-1
+    title: 空库多周时间升序、非法 weeks/anchor 与只读
+    probe: mcp-server/scripts/story_probe_metrics_trend.py
+    case: acc-cvl-metrics-trend-1
+  - id: acc-cvl-metrics-trend-2
+    title: 两周趋势、基线变化与告警 delta
+    probe: mcp-server/scripts/story_probe_metrics_trend.py
+    case: acc-cvl-metrics-trend-2
+  - id: acc-cvl-metrics-trend-3
+    title: 控制台 trend 读面、400/405 与首页多周趋势区块
+    probe: mcp-server/scripts/story_probe_metrics_trend.py
+    case: acc-cvl-metrics-trend-3

@@ -114,6 +114,7 @@
         "metric_dictionary",
         "metrics_weekly_review",
         "metrics_scorecard",
+        "metrics_trend",
         "lessons_derive",
         "lessons_list",
         "edit_plan",
@@ -123,7 +124,7 @@
         "platform_health",
         "platform_health_reset"
       ],
-      "notes": "视频内容闭环本地工具面（add-video-content-loop 起，add-video-metrics-scorecard 后 30 工具）：内容台账读写 + 评论/指标采集落库 + 批量同步与同步运行记录 + 四层指标字典/周复盘/指标体检；仅本地 stdio 面（采集依赖平台登录态与本地库），hosted 不注册。"
+      "notes": "视频内容闭环本地工具面（add-video-content-loop 起，add-video-metrics-trend 后 31 工具）：内容台账读写 + 评论/指标采集落库 + 批量同步与同步运行记录 + 四层指标字典/周复盘/指标体检/多周趋势；仅本地 stdio 面（采集依赖平台登录态与本地库），hosted 不注册。"
     }
   ],
   "rules": {
@@ -175,6 +176,7 @@
       "metric_dictionary",
       "metrics_weekly_review",
       "metrics_scorecard",
+      "metrics_trend",
       "lessons_derive",
       "lessons_list",
       "edit_plan",

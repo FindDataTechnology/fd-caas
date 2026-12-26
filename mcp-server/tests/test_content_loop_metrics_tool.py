@@ -171,7 +171,7 @@ def test_metrics_tools_registered_on_surface():
     main_src = (MCP_DIR / "mcp_server" / "main.py").read_text(encoding="utf-8")
     surface = json.loads((MCP_DIR / "tool-surface.json").read_text(encoding="utf-8"))
     grp = next(g for g in surface["tool_groups"] if g["group"] == "content-loop")
-    for name in ("metric_dictionary", "metrics_weekly_review", "metrics_scorecard"):
+    for name in ("metric_dictionary", "metrics_weekly_review", "metrics_scorecard", "metrics_trend"):
         assert f"def {name}(" in tools_src
         assert name in main_src
         assert name in grp["tools"]
@@ -179,4 +179,39 @@ def test_metrics_tools_registered_on_surface():
     hosted = (MCP_DIR / "tests" / "test_hosted_surface.py").read_text(encoding="utf-8")
     assert re.search(r"def test_stdio_surface_is_\d+_exact", hosted)
     assert ('"metric_dictionary"' in hosted and '"metrics_weekly_review"' in hosted
-            and '"metrics_scorecard"' in hosted)
+            and '"metrics_scorecard"' in hosted and '"metrics_trend"' in hosted)
+
+# ─── add-video-metrics-trend：metrics_trend 工具 ────────────────────────────
+
+
+def test_trend_tool_empty_db(env):
+    out = tools.metrics_trend(weeks=2, anchor="2026-12-30")
+    assert out["ok"] is True
+    assert out["counts"]["weeks"] == 2
+    assert [w["week_start"] for w in out["weeks"]] == ["2026-12-21", "2026-12-28"]
+    assert out["platforms"] == []
+    assert out["weeks"][-1]["alerts_count"] == 0
+
+
+def test_trend_tool_invalid_params(env):
+    assert tools.metrics_trend(weeks=0) == {"ok": False, "error": "invalid_weeks"}
+    assert tools.metrics_trend(weeks=13) == {"ok": False, "error": "invalid_weeks"}
+    assert tools.metrics_trend(weeks=True) == {"ok": False, "error": "invalid_weeks"}
+    assert tools.metrics_trend(weeks="4") == {"ok": False, "error": "invalid_weeks"}
+    assert tools.metrics_trend(anchor="bad") == {"ok": False, "error": "invalid_day"}
+    assert tools.metrics_trend(anchor="2026-13-01") == {"ok": False, "error": "invalid_day"}
+
+
+def test_trend_tool_seeded_and_read_only(env):
+    _seed_one_each(env["db"])
+    before = _table_counts(env["db"])
+    out = tools.metrics_trend(weeks=2, anchor="2026-12-30")
+    assert out["ok"] is True
+    assert len(out["weeks"]) == 2
+    assert out["platforms"] == ["xiaohongshu"]
+    latest = out["weeks"][-1]
+    assert latest["is_anchor_week"] is True
+    assert latest["platforms"]["xiaohongshu"]["engagement_rate_median"] == 0.16
+    assert latest["alerts_count"] == 1
+    assert latest["alerts"][0]["metric"] == "evidence_coverage"
+    assert _table_counts(env["db"]) == before

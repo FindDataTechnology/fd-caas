@@ -201,9 +201,11 @@ def test_port_allocated_and_root_html(server):
     assert "闸口待办" in text and "本周复盘" in text and "平台健康" in text
     assert "同步记录" in text
     assert "指标体系体检" in text
+    assert "多周指标趋势" in text
     assert "/api/content/platforms" in text
     assert "/api/content/sync/history" in text
     assert "/api/content/scorecard" in text
+    assert "/api/content/trend" in text
     assert "http://" not in text and "https://" not in text
 
 
@@ -282,6 +284,38 @@ def test_scorecard_endpoint(server):
     assert json.loads(body) == {"error": "invalid_day"}
 
     status, body = _post(port, "/api/content/scorecard", {})
+    assert status == 405
+    assert body == {"error": "method_not_allowed"}
+
+
+def test_trend_endpoint(server):
+    port = server.server_address[1]
+    status, headers, body = _get(port, "/api/content/trend?weeks=4&anchor=2026-12-30")
+    assert status == 200
+    assert "application/json" in headers.get("content-type", "")
+    data = json.loads(body)
+    assert data["weeks_requested"] == 4 and len(data["weeks"]) == 4
+    assert [w["week_start"] for w in data["weeks"]] == [
+        "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28",
+    ]
+    assert data["weeks"][-1]["is_anchor_week"] is True
+    assert data["platforms"] == ["xiaohongshu"]
+    assert data["weeks"][-1]["alerts_count"] == 1
+    assert data["counts"]["latest_alerts"] == 1
+
+    status, _, body = _get(port, "/api/content/trend?anchor=2026-12-30")
+    assert status == 200 and json.loads(body)["weeks_requested"] == 4
+
+    status, _, body = _get(port, "/api/content/trend?anchor=bad-day")
+    assert status == 400
+    assert json.loads(body) == {"error": "invalid_day"}
+
+    for bad in ("0", "13", "abc"):
+        status, _, body = _get(port, "/api/content/trend?weeks=" + bad)
+        assert status == 400
+        assert json.loads(body) == {"error": "invalid_weeks"}
+
+    status, body = _post(port, "/api/content/trend", {})
     assert status == 405
     assert body == {"error": "method_not_allowed"}
 
@@ -376,7 +410,8 @@ def test_read_only_across_requests(server, env):
     before = _table_counts(env["db"])
     for path in ("/", "/api/content/board", "/api/content/item/i-pub",
                  "/api/content/weekly?anchor=2026-12-30",
-                 "/api/content/scorecard?anchor=2026-12-30", "/api/content/inbox",
+                 "/api/content/scorecard?anchor=2026-12-30",
+                 "/api/content/trend?weeks=2&anchor=2026-12-30", "/api/content/inbox",
                  "/api/content/platforms", "/api/content/item/nope", "/nope"):
         _get(port, path)
     assert _table_counts(env["db"]) == before

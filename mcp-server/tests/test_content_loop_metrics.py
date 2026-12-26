@@ -694,3 +694,134 @@ def test_scorecard_is_read_only(env):
     before = _table_counts(env["db"])
     metrics.build_scorecard("2026-12-30")
     assert _table_counts(env["db"]) == before
+
+
+# ─── add-video-metrics-trend：多周指标趋势 ───────────────────────────────────
+
+
+def test_trend_empty_db(env):
+    r = metrics.build_trend(weeks=3, anchor="2026-12-30")
+    assert r["version"] == 1
+    assert r["anchor"] == "2026-12-30"
+    assert r["weeks_requested"] == 3
+    assert [w["week_start"] for w in r["weeks"]] == [
+        "2026-12-14", "2026-12-21", "2026-12-28",
+    ]
+    assert [w["week_end"] for w in r["weeks"]] == [
+        "2026-12-20", "2026-12-27", "2027-01-03",
+    ]
+    assert [w["is_anchor_week"] for w in r["weeks"]] == [False, False, True]
+    for w in r["weeks"]:
+        assert w["output"]["slots_ok"] == 0
+        assert w["output"]["slots_total"] == 9
+        assert set(w["output"]["slots"]) == set(KPI_KEYS)
+        assert w["platforms"] == {}
+        assert w["alerts"] == []
+        assert w["alerts_count"] == 0
+        assert w["by_state"] == {"no_value": 24}
+        assert w["quality"] == {
+            "evidence_coverage": None, "review_pass_rate": None, "snapshot_ok_rate": None,
+        }
+        assert w["loop"] == {"snapshot_coverage": None, "lessons_active": None}
+        assert w["snapshots"] == {"ok": 0, "error": 0}
+    assert r["platforms"] == []
+    assert r["counts"] == {
+        "weeks": 3,
+        "weeks_with_alerts": 0,
+        "alerts_total": 0,
+        "latest_alerts": 0,
+        "previous_alerts": 0,
+        "alerts_delta": 0,
+    }
+
+
+def test_trend_default_weeks_and_single_week(env):
+    r = metrics.build_trend(anchor="2026-12-30")
+    assert r["weeks_requested"] == 4
+    assert len(r["weeks"]) == 4
+    one = metrics.build_trend(weeks=1, anchor="2026-12-30")
+    assert len(one["weeks"]) == 1 and one["weeks"][0]["is_anchor_week"] is True
+    assert one["counts"]["previous_alerts"] is None
+    assert one["counts"]["alerts_delta"] is None
+
+
+def test_trend_invalid_input(env):
+    for bad in (0, -1, 13, True, False, "4", 2.0, None):
+        with pytest.raises(ValueError) as exc:
+            metrics.build_trend(weeks=bad, anchor="2026-12-30")
+        assert str(exc.value) == "invalid_weeks", bad
+    with pytest.raises(ValueError) as exc:
+        metrics.build_trend(anchor="bad-day")
+    assert str(exc.value) == "invalid_day"
+
+
+def test_trend_multi_week_baseline_alert_and_read_only(env):
+    db = env["db"]
+    for iid in ("p1", "p2", "p3"):
+        _exec(db, "INSERT INTO content_items (id, slug, title, status, source_evidence,"
+                  " created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+              (iid, iid, iid, "published", json.dumps({"src": "probe"}),
+               "2026-11-01T00:00:00+00:00", "2026-11-01T00:00:00+00:00"))
+    # 基线起点 11-16：三平台同 0.16，保证 12-14 周基线天数 28
+    for iid in ("p1", "p2", "p3"):
+        _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+                  " VALUES (?,?,?,?,?)",
+              (iid, "xiaohongshu", "2026-11-16T08:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+    # 上一周 12-07：p1/p2 快照，互动率 0.16，无告警
+    for iid in ("p1", "p2"):
+        _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+                  " VALUES (?,?,?,?,?)",
+              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+    # 本周 12-14：p3 点赞 50 → 互动率 0.11 < 0.16*0.7=0.112，点赞数/点赞率/互动率 3 条告警
+    _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+              " VALUES (?,?,?,?,?)",
+          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "f", _ok_payload(1000, 50, 20, 30, 10)))
+    before = _table_counts(db)
+    r = metrics.build_trend(weeks=2, anchor="2026-12-16")
+    assert _table_counts(db) == before
+
+    assert [w["week_start"] for w in r["weeks"]] == ["2026-12-07", "2026-12-14"]
+    prev, latest = r["weeks"]
+    assert prev["is_anchor_week"] is False and latest["is_anchor_week"] is True
+    assert prev["alerts_count"] == 0 and prev["alerts"] == []
+    assert prev["platforms"]["xiaohongshu"] == {
+        "items": 2,
+        "engagement_rate_median": 0.16,
+        "baseline_median": 0.16,
+        "baseline_days": 21,
+        "state": "no_baseline",
+        "views_median": 1000,
+        "views_state": "no_baseline",
+    }
+    assert latest["alerts_count"] == 3
+    assert [(a["metric"], a["scope"]) for a in latest["alerts"]] == [
+        ("likes", "platform:xiaohongshu"),
+        ("engagement_rate", "platform:xiaohongshu"),
+        ("like_rate", "platform:xiaohongshu"),
+    ]
+    assert latest["alerts"][1]["display"] == "11.0%"
+    assert latest["alerts"][1]["band"] == [0.112, 0.208]
+    xhs = latest["platforms"]["xiaohongshu"]
+    assert xhs["items"] == 1
+    assert xhs["engagement_rate_median"] == 0.11
+    assert xhs["baseline_median"] == 0.16 and xhs["baseline_days"] == 28
+    assert xhs["state"] == "alert"
+    assert xhs["views_median"] == 1000 and xhs["views_state"] == "healthy"
+    assert latest["quality"]["evidence_coverage"] == 1.0
+    assert latest["by_state"]["alert"] == 3
+    assert r["platforms"] == ["xiaohongshu"]
+    assert r["counts"] == {
+        "weeks": 2,
+        "weeks_with_alerts": 1,
+        "alerts_total": 3,
+        "latest_alerts": 3,
+        "previous_alerts": 0,
+        "alerts_delta": 3,
+    }
+
+
+def test_trend_deterministic(env):
+    _seed_week(env["db"])
+    a = metrics.build_trend(weeks=2, anchor="2026-12-30")
+    b = metrics.build_trend(weeks=2, anchor="2026-12-30")
+    assert a == b

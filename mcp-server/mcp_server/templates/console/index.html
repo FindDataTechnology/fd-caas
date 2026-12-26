@@ -48,6 +48,19 @@
   .sc-metric .val { display: flex; gap: 6px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
   #scorecard-counts { margin: 6px 0; }
   #scorecard-attention { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+  .section-head h2 { margin: 0; }
+  .week-nav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .week-nav input { padding: 3px 6px; font-size: 12px; }
+  .week-nav button { padding: 3px 8px; font-size: 12px; }
+  #trend-summary { margin: 6px 0; }
+  .trend-wrap { overflow-x: auto; margin-top: 8px; }
+  #trend-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #trend-table th, #trend-table td { text-align: left; vertical-align: top; padding: 8px 8px; border-bottom: 1px solid var(--line); }
+  #trend-table th { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
+  #trend-table tr.trend-current { background: rgba(37, 99, 235, 0.06); }
+  #trend-table td small { color: var(--muted); display: block; font-size: 11px; margin-top: 2px; }
+  #trend-table .alert-line { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
   .pf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 8px; }
   .pf-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
   .pf-card.attention { border-color: var(--warn); }
@@ -110,7 +123,14 @@
 </section>
 
 <section id="weekly">
-  <h2>本周复盘</h2>
+  <div class="section-head">
+    <h2>本周复盘</h2>
+    <div class="week-nav">
+      <label for="week-anchor" class="muted">切换周次</label>
+      <input type="date" id="week-anchor" aria-label="选择周次">
+      <button type="button" id="week-current">回到本周</button>
+    </div>
+  </div>
   <div id="weekly-range" class="muted"></div>
   <div id="weekly-slots" class="slots"></div>
   <div id="weekly-platforms"></div>
@@ -122,6 +142,26 @@
   <div id="scorecard-counts" class="summary"></div>
   <div id="scorecard-attention"></div>
   <div id="scorecard-layers" class="sc-layers"></div>
+</section>
+
+<section id="trend">
+  <h2>多周指标趋势</h2>
+  <div id="trend-meta" class="muted"></div>
+  <div id="trend-summary" class="summary"></div>
+  <div class="trend-wrap">
+    <table id="trend-table">
+      <thead>
+        <tr>
+          <th>周次</th>
+          <th>产出</th>
+          <th>质量 / 闭环</th>
+          <th>效果层（平台互动率中位数）</th>
+          <th>需关注告警</th>
+        </tr>
+      </thead>
+      <tbody id="trend-rows"></tbody>
+    </table>
+  </div>
 </section>
 
 <section id="cadence">
@@ -519,6 +559,108 @@
     });
   }
 
+  // ── 多周指标趋势 ──
+  function fmtRate(v) {
+    if (v === null || v === undefined || isNaN(Number(v))) { return "—"; }
+    return (Math.round(Number(v) * 1000) / 10).toFixed(1) + "%";
+  }
+  function fmtNum(v) {
+    if (v === null || v === undefined || isNaN(Number(v))) { return "—"; }
+    return Number(v).toLocaleString("zh-CN");
+  }
+  function shortWeekEnd(w) {
+    var end = w.week_end || "";
+    return end.length >= 10 ? end.slice(5) : end;
+  }
+  function renderTrend(t) {
+    var weeks = t.weeks || [];
+    var counts = t.counts || {};
+    var meta = $("trend-meta");
+    var summary = $("trend-summary");
+    var rowsBox = $("trend-rows");
+    meta.textContent = "";
+    summary.textContent = "";
+    rowsBox.textContent = "";
+    if (!weeks.length) {
+      meta.textContent = "暂无趋势数据";
+      return;
+    }
+    var first = weeks[0];
+    var last = weeks[weeks.length - 1];
+    meta.textContent = "近 " + counts.weeks + " 周（" + first.week_start + " ~ " + last.week_end + "）· 有告警周 " +
+      (counts.weeks_with_alerts || 0) + "/" + counts.weeks + " · 告警合计 " + (counts.alerts_total || 0) + " 条";
+    summary.appendChild(el("span", "chip " + (counts.latest_alerts ? "alert" : "healthy"),
+      "当前周告警 " + (counts.latest_alerts || 0) + " 条"));
+    if (counts.alerts_delta !== null && counts.alerts_delta !== undefined) {
+      var d = counts.alerts_delta;
+      var deltaText = d === 0 ? "较上周持平" : ("较上周 " + (d > 0 ? "+" : "") + d + " 条");
+      summary.appendChild(el("span", "chip " + (d > 0 ? "pending" : (d < 0 ? "healthy" : "")), deltaText));
+    }
+    summary.appendChild(el("span", "chip", "平台：" + ((t.platforms || []).join(" / ") || "无快照")));
+
+    weeks.slice().reverse().forEach(function (w) {
+      var tr = el("tr", w.is_anchor_week ? "trend-current" : "");
+      var tdWeek = el("td");
+      var weekLine = el("div");
+      weekLine.appendChild(el("span", null, w.week_start + " ~ " + shortWeekEnd(w)));
+      if (w.is_anchor_week) {
+        weekLine.appendChild(document.createTextNode(" "));
+        weekLine.appendChild(el("span", "chip", "当前周"));
+      }
+      tdWeek.appendChild(weekLine);
+      tdWeek.appendChild(el("small", null, "快照 " + ((w.snapshots && w.snapshots.ok) || 0) +
+        " 成功 / " + ((w.snapshots && w.snapshots.error) || 0) + " 失败"));
+      tr.appendChild(tdWeek);
+
+      var out = w.output || {};
+      var tdOut = el("td");
+      tdOut.appendChild(el("span", null, (out.slots_ok || 0) + "/" + (out.slots_total || 9) + " 槽有数据"));
+      tr.appendChild(tdOut);
+
+      var q = w.quality || {};
+      var lp = w.loop || {};
+      var tdQ = el("td");
+      tdQ.appendChild(el("div", null, "证据 " + fmtRate(q.evidence_coverage) + " · 过审 " + fmtRate(q.review_pass_rate)));
+      tdQ.appendChild(el("div", null, "快照 " + fmtRate(q.snapshot_ok_rate) + " · 覆盖 " + fmtRate(lp.snapshot_coverage)));
+      tdQ.appendChild(el("small", null, "复盘结论 " +
+        (lp.lessons_active === null || lp.lessons_active === undefined ? "—" : lp.lessons_active)));
+      tr.appendChild(tdQ);
+
+      var pf = w.platforms || {};
+      var pfNames = Object.keys(pf);
+      var tdEffect = el("td");
+      if (!pfNames.length) {
+        tdEffect.appendChild(el("span", "muted", "无快照"));
+      } else {
+        pfNames.forEach(function (name) {
+          var p = pf[name];
+          var line = el("div");
+          line.appendChild(el("span", null, name + " 互动 " + fmtRate(p.engagement_rate_median) + " "));
+          line.appendChild(stateChip(p.state));
+          line.appendChild(el("small", null, "播放中位数 " + fmtNum(p.views_median) + " · " + (p.items || 0) + " 条快照" +
+            (p.baseline_median === null || p.baseline_median === undefined
+              ? " · 基线缺失"
+              : " · 基线 " + fmtRate(p.baseline_median) + "（" + p.baseline_days + " 天）")));
+          tdEffect.appendChild(line);
+        });
+      }
+      tr.appendChild(tdEffect);
+
+      var tdAlert = el("td");
+      var alerts = w.alerts || [];
+      var alertLine = el("div", "alert-line");
+      alertLine.appendChild(el("span", "chip " + (alerts.length ? "alert" : "healthy"), alerts.length + " 条"));
+      tdAlert.appendChild(alertLine);
+      if (alerts.length) {
+        tdAlert.appendChild(el("small", null, alerts.slice(0, 4).map(function (a) {
+          return (a.metric_name || a.metric) + " · " + (a.scope || "") + " · " + (a.display || "—");
+        }).join("；") + (alerts.length > 4 ? " 等" : "")));
+      }
+      tr.appendChild(tdAlert);
+      rowsBox.appendChild(tr);
+    });
+  }
+
   // ── 舰队日节奏（M10 九槽日 board） ──
   function renderCadence(board) {
     var counts = board.counts || {};
@@ -822,12 +964,27 @@
     return fetchJSON("/api/content/inbox").then(renderInbox);
   }
 
+  function weekAnchor() {
+    var input = $("week-anchor");
+    return input ? (input.value || "") : "";
+  }
+
   function loadWeekly() {
-    return fetchJSON("/api/content/weekly").then(renderWeekly);
+    return fetchJSON("/api/content/weekly" + params({ anchor: weekAnchor() })).then(renderWeekly);
   }
 
   function loadScorecard() {
-    return fetchJSON("/api/content/scorecard").then(renderScorecard);
+    return fetchJSON("/api/content/scorecard" + params({ anchor: weekAnchor() })).then(renderScorecard);
+  }
+
+  function loadTrend() {
+    return fetchJSON("/api/content/trend" + params({ anchor: weekAnchor(), weeks: 4 })).then(renderTrend);
+  }
+
+  function loadWeekViews() {
+    return Promise.all([loadWeekly(), loadScorecard(), loadTrend()]).catch(function (err) {
+      showError("加载周视图失败：" + err.message);
+    });
   }
 
   function loadCadence() {
@@ -844,13 +1001,18 @@
 
   function loadAll() {
     showError("");
-    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadScorecard(), loadCadence(), loadPlatforms(), loadSyncHistory()]).catch(function (err) {
+    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadScorecard(), loadTrend(), loadCadence(), loadPlatforms(), loadSyncHistory()]).catch(function (err) {
       showError("加载失败：" + err.message);
     });
   }
 
   // ── 事件绑定 ──
   initStatusFilter();
+  $("week-anchor").addEventListener("change", function () { loadWeekViews(); });
+  $("week-current").addEventListener("click", function () {
+    $("week-anchor").value = "";
+    loadWeekViews();
+  });
   $("refresh").addEventListener("click", function () { showNotice(""); loadAll(); });
   $("sync-all").addEventListener("click", function () {
     var btn = $("sync-all");
