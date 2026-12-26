@@ -965,6 +965,85 @@ def _trend_validate_weeks(weeks) -> int:
     return weeks
 
 
+def _trend_series(entries, all_platforms) -> dict:
+    """把每周 entry 折成图表 / 平台对比用的序列（时间升序，确定）。"""
+    weeks = [
+        {
+            "week_start": e["week_start"],
+            "week_end": e["week_end"],
+            "is_anchor_week": e["is_anchor_week"],
+            "alerts_count": e["alerts_count"],
+        }
+        for e in entries
+    ]
+    platforms = []
+    for name in sorted(all_platforms):
+        scope = f"platform:{name}"
+        points = []
+        values = []
+        alert_weeks = 0
+        alerts_total = 0
+        for e in entries:
+            p = e["platforms"].get(name)
+            platform_alerts = sum(1 for a in e["alerts"] if a.get("scope") == scope)
+            alerts_total += platform_alerts
+            if platform_alerts > 0:
+                alert_weeks += 1
+            if p is None:
+                points.append({
+                    "week_start": e["week_start"],
+                    "week_end": e["week_end"],
+                    "engagement_rate_median": None,
+                    "baseline_median": None,
+                    "baseline_days": 0,
+                    "state": "no_value",
+                    "alerts_count": platform_alerts,
+                })
+                continue
+            value = p["engagement_rate_median"]
+            points.append({
+                "week_start": e["week_start"],
+                "week_end": e["week_end"],
+                "engagement_rate_median": value,
+                "baseline_median": p["baseline_median"],
+                "baseline_days": p["baseline_days"],
+                "state": p["state"],
+                "alerts_count": platform_alerts,
+            })
+            if value is not None:
+                values.append({"week_start": e["week_start"], "value": value})
+        latest_point = points[-1] if points else None
+        previous_point = points[-2] if len(points) > 1 else None
+        latest_val = latest_point["engagement_rate_median"] if latest_point else None
+        previous_val = previous_point["engagement_rate_median"] if previous_point else None
+        delta = (
+            round(latest_val - previous_val, RATE_ROUND)
+            if latest_val is not None and previous_val is not None
+            else None
+        )
+        best = worst = None
+        for item in values:
+            if best is None or item["value"] > best["value"]:
+                best = item
+            if worst is None or item["value"] < worst["value"]:
+                worst = item
+        platforms.append({
+            "platform": name,
+            "points": points,
+            "latest": latest_val,
+            "previous": previous_val,
+            "delta": delta,
+            "baseline_median": latest_point["baseline_median"] if latest_point else None,
+            "baseline_days": latest_point["baseline_days"] if latest_point else 0,
+            "state": latest_point["state"] if latest_point else "no_value",
+            "alert_weeks": alert_weeks,
+            "alerts_total": alerts_total,
+            "best": dict(best) if best else None,
+            "worst": dict(worst) if worst else None,
+        })
+    return {"weeks": weeks, "platforms": platforms}
+
+
 def build_trend(weeks=TREND_DEFAULT_WEEKS, anchor=None, now=None) -> dict:
     """多周指标趋势读面：时间升序返回每周四层摘要、效果层平台状态与告警。只读。"""
     weeks = _trend_validate_weeks(weeks)
@@ -1042,6 +1121,7 @@ def build_trend(weeks=TREND_DEFAULT_WEEKS, anchor=None, now=None) -> dict:
         "weeks_requested": weeks,
         "weeks": entries,
         "platforms": sorted(all_platforms),
+        "series": _trend_series(entries, all_platforms),
         "counts": {
             "weeks": len(entries),
             "weeks_with_alerts": sum(1 for e in entries if e["alerts_count"] > 0),

@@ -171,7 +171,8 @@ def test_metrics_tools_registered_on_surface():
     main_src = (MCP_DIR / "mcp_server" / "main.py").read_text(encoding="utf-8")
     surface = json.loads((MCP_DIR / "tool-surface.json").read_text(encoding="utf-8"))
     grp = next(g for g in surface["tool_groups"] if g["group"] == "content-loop")
-    for name in ("metric_dictionary", "metrics_weekly_review", "metrics_scorecard", "metrics_trend"):
+    for name in ("metric_dictionary", "metrics_weekly_review", "metrics_scorecard", "metrics_trend",
+                 "metrics_weekly_report"):
         assert f"def {name}(" in tools_src
         assert name in main_src
         assert name in grp["tools"]
@@ -179,7 +180,8 @@ def test_metrics_tools_registered_on_surface():
     hosted = (MCP_DIR / "tests" / "test_hosted_surface.py").read_text(encoding="utf-8")
     assert re.search(r"def test_stdio_surface_is_\d+_exact", hosted)
     assert ('"metric_dictionary"' in hosted and '"metrics_weekly_review"' in hosted
-            and '"metrics_scorecard"' in hosted and '"metrics_trend"' in hosted)
+            and '"metrics_scorecard"' in hosted and '"metrics_trend"' in hosted
+            and '"metrics_weekly_report"' in hosted)
 
 # ─── add-video-metrics-trend：metrics_trend 工具 ────────────────────────────
 

@@ -67,9 +67,10 @@ lessons, timeline}`：`item` 来自 M1 `store.get_item`；`clips` 读 `assets` �
 
 `create_console_server(...)` MUST 返回 `ThreadingHTTPServer`（`port=0` 时端口非 0；token 缺省随机并挂
 `server.console_token`）。读路由只支持 GET：`/` 返回单页 HTML（注入会话令牌）；`/api/content/` 下 `board`、
-`item/<id_or_slug>`、`weekly?anchor=`、`inbox?limit=`、`cadence?day=`、`platforms` 返回 JSON；未知路径或 id →
-404 `{"error":"not_found"}`，非法 anchor / limit → 400 `invalid_day` / `invalid_limit`；读路由 POST 或写路由
-非 POST → 405；GET 读请求 MUST 只读。写路由见「控制台管理动作路由与令牌门」。
+`item/<id_or_slug>`、`weekly?anchor=`、`inbox?limit=`、`cadence?day=`、`platforms`、`reports?limit=` 返回 JSON；
+未知路径或 id → 404 `{"error":"not_found"}`，非法 anchor / limit → 400 `invalid_day` / `invalid_limit`；
+读路由 POST 或写路由非 POST → 405；GET 读请求 MUST 只读。写路由见「控制台管理动作路由与令牌门」与
+「控制台周报读面与生成路由」。
 
 #### Scenario: 页面与四个 JSON 读面
 
@@ -135,12 +136,12 @@ lessons, timeline}`：`item` 来自 M1 `store.get_item`；`clips` 读 `assets` �
 
 ### Requirement: 控制台管理动作路由与令牌门
 
-控制台 HTTP 服务 MUST 提供 6 个 POST 写路由，复用既有核心函数与审计、不复制业务判定：
+控制台 HTTP 服务 MUST 提供 7 个 POST 写路由，复用既有核心函数与审计、不复制业务判定：
 `/api/content/review`、`/api/content/reply/approve`、`/api/content/reply/record`、
-`/api/content/platforms/reset`、`/api/content/platforms/probe`、`/api/content/sync`。写路由 MUST 校验请求头
-`X-VAAS-Console-Token` 与 `server.console_token` 一致（常量时间比较），缺失、不符或令牌为空 → 403
-`{"error":"forbidden"}`；请求体 MUST 为不超过 64KB 的 UTF-8 JSON 对象且必填字段齐全，否则 400
-`{"error":"invalid_body"}`。
+`/api/content/platforms/reset`、`/api/content/platforms/probe`、`/api/content/sync`、
+`/api/content/reports/generate`。写路由 MUST 校验请求头 `X-VAAS-Console-Token` 与 `server.console_token`
+一致（常量时间比较），缺失、不符或令牌为空 → 403 `{"error":"forbidden"}`；请求体 MUST 为不超过 64KB 的
+UTF-8 JSON 对象且必填字段齐全，否则 400 `{"error":"invalid_body"}`。
 
 #### Scenario: 令牌门与请求体校验
 
@@ -249,9 +250,9 @@ MUST 为 1..100 整数，非法 → 400 `{"error":"invalid_limit"}`；对该路�
 
 ### Requirement: 控制台多周趋势与周次切换
 
-控制台 HTTP 服务 SHALL 提供只读 `GET /api/content/trend?weeks=&anchor=`，返回 `metrics.build_trend(weeks, anchor)`；
-weeks 缺省 4，非整数或越界 MUST 返回 400 `{"error":"invalid_weeks"}`；anchor 非法 MUST 返回 400
-`{"error":"invalid_day"}`；POST MUST 返回 405 `{"error":"method_not_allowed"}`。首页 MUST 含「多周指标趋势」
+控制台 HTTP 服务 SHALL 提供只读 `GET /api/content/trend?weeks=&anchor=`，返回 `metrics.build_trend(weeks, anchor)`
+（含 `series`）；weeks 缺省 4，非整数或越界 MUST 返回 400 `{"error":"invalid_weeks"}`；anchor 非法 MUST 返回
+400 `{"error":"invalid_day"}`；POST MUST 返回 405 `{"error":"method_not_allowed"}`。首页 MUST 含「多周指标趋势」
 区块、周次切换控件 `#week-anchor` 与「回到本周」，weekly / scorecard / trend 共用 anchor，模板保持零外链。
 
 #### Scenario: 趋势路由与首页区块
@@ -261,3 +262,47 @@ weeks 缺省 4，非整数或越界 MUST 返回 400 `{"error":"invalid_weeks"}`�
 - **THEN** 首页 200 且含「多周指标趋势」「切换周次」「回到本周」「需关注告警」与 `/api/content/trend`；
   接口 200 与模块 `build_trend` 口径一致；非法参数分别 400 `invalid_day` / `invalid_weeks`；
   POST 405 `method_not_allowed`；请求前后各表行数不变
+
+### Requirement: 控制台趋势可视化
+
+首页「多周指标趋势」MUST 新增平台互动率折线图（Canvas `#trend-chart-rate`，每平台实线互动率 + 同色虚线
+基线）、每周需关注告警数柱状图（Canvas `#trend-chart-alerts`）与「平台维度对比」表（`#trend-platform-table`，
+列：平台 / 最新周互动率 / 上周 / 环比变化 / 基线 / 最新状态 / 告警周 / 告警数 / 最佳·最差周），数据取自
+`series`，空数据显示空态，模板 MUST 零外链。
+
+#### Scenario: 趋势折线图与平台对比表
+
+- **WHEN** 起控制台读 `GET /` 与 `GET /api/content/trend?weeks=2&anchor=2026-12-16`、`weeks=1`
+- **THEN** 首页 200 且含「平台互动率折线图」「每周需关注告警数」「平台维度对比」、`trend-chart-rate` /
+  `trend-chart-alerts` / `trend-platform-table` / `trend-platform-rows` / `drawRateChart` / `drawAlertsChart` /
+  `renderTrendPlatforms` / `getContext("2d")` 且不含 `http://` / `https://`；接口 `series` 与 `build_trend`
+  一致（双平台、xiaohongshu latest=0.11 / delta=-0.05 / alerts_total=3），单周 delta 为 `null`；读请求前后各表行数不变
+
+### Requirement: 控制台周报读面与生成路由
+
+控制台 SHALL 提供只读 `GET /api/content/reports?limit=`（缺省 10，1..100 整数，非法 400
+`{"error":"invalid_limit"}`，返回 `list_weekly_reports` 形状）与写路由 `POST /api/content/reports/generate`
+（令牌门；体可选 `anchor`、`weeks` 1..12 整数、`force` 布尔，类型非法 400 `{"error":"invalid_body"}`，非法
+anchor/weeks 400 `{"error":"invalid_day"}`/`{"error":"invalid_weeks"}`，调 `generate_weekly_report(trigger="console")`
+原样返回 JSON）。首页 MUST 含「周报」区块、`#report-generate`「生成周报」按钮、最新周报 Markdown 与历史列表，
+随 `loadAll()` 刷新且零外链。
+
+#### Scenario: 周报路由令牌门与生成幂等
+
+- **WHEN** 起控制台（port=0）后 GET `/api/content/reports`（及 limit=0/101/abc/5.5）、无令牌 POST
+  `/api/content/reports/generate`、带令牌发送非法 anchor / weeks=0 / weeks="4" / force="yes" / 非 JSON、
+  合法 `{"anchor":"2026-12-30"}`、GET `/api/content/reports?limit=5`、同周 `{"anchor":"2026-12-31"}`、
+  `{"anchor":"2026-12-31","force":true}`、GET `/api/content/reports`、POST `/api/content/reports`、
+  GET `/api/content/reports/generate`
+- **THEN** 初始 200 `{ok:true,version:1,total:0,count:0,latest:null,reports:[]}`；非法 limit 400 invalid_limit；
+  无令牌 403 forbidden；非法参数分别 400 invalid_day / invalid_weeks / invalid_body；合法 POST 200 ok=true /
+  not_due=false、trigger=console、week_start=2026-12-28 / week_end=2027-01-03、Markdown 含标题，且
+  weekly_reports=1 其他表不变；GET 200 total=1 / latest.id 对应 / Markdown 一致；同周 POST 200 not_due=true /
+  reason=already_generated、id 不变不增行；force POST 200 not_due=false 新 id、GET total=2 且 latest 为最新；
+  GET 读面只读；POST 读路由与 GET 写路由均 405 method_not_allowed
+
+#### Scenario: 首页周报区块
+
+- **WHEN** GET `/`
+- **THEN** 200 且 HTML 含「周报」「生成周报」、`report-generate`、`report-latest`、`report-history`、
+  `/api/content/reports`、`/api/content/reports/generate`、`renderReports`、`loadReports`，且不含 `http://` / `https://`

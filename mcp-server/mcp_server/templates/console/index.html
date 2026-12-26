@@ -54,7 +54,20 @@
   .week-nav input { padding: 3px 6px; font-size: 12px; }
   .week-nav button { padding: 3px 8px; font-size: 12px; }
   #trend-summary { margin: 6px 0; }
+  .trend-charts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; margin-top: 10px; }
+  @media (max-width: 900px) { .trend-charts { grid-template-columns: 1fr; } }
+  .trend-chart { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .trend-chart h3, .trend-subhead { font-size: 13px; margin: 0 0 4px; }
+  .trend-chart canvas { width: 100%; height: 220px; display: block; }
+  .trend-chart canvas#trend-chart-alerts { height: 190px; }
+  #trend-chart-legend { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .trend-subhead { margin-top: 12px; }
   .trend-wrap { overflow-x: auto; margin-top: 8px; }
+  #trend-platform-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #trend-platform-table th, #trend-platform-table td { text-align: left; vertical-align: top; padding: 7px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  #trend-platform-table th { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
+  #trend-platform-table small { color: var(--muted); display: block; font-size: 11px; }
   #trend-table { width: 100%; border-collapse: collapse; font-size: 13px; }
   #trend-table th, #trend-table td { text-align: left; vertical-align: top; padding: 8px 8px; border-bottom: 1px solid var(--line); }
   #trend-table th { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
@@ -90,6 +103,11 @@
   #notice { background: var(--card); border: 1px solid var(--ok); color: var(--ok); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
   #sync-all { border-color: var(--accent); color: var(--accent); }
   #sync-all[disabled] { opacity: .55; cursor: wait; }
+  #report-generate { border-color: var(--accent); color: var(--accent); }
+  #report-generate[disabled] { opacity: .55; cursor: wait; }
+  .report-md { white-space: pre-wrap; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0 0; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; background: var(--bg); }
+  .report-history { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 12px; }
+  .report-history .report-row { border-bottom: 1px dashed var(--line); padding: 4px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .actions button { font-size: 12px; padding: 3px 8px; }
   .actions button.primary { border-color: var(--accent); color: var(--accent); }
@@ -148,6 +166,35 @@
   <h2>多周指标趋势</h2>
   <div id="trend-meta" class="muted"></div>
   <div id="trend-summary" class="summary"></div>
+  <div class="trend-charts">
+    <div class="trend-chart">
+      <h3>平台互动率折线图（互动率中位数 · 实线互动率 / 虚线基线）</h3>
+      <canvas id="trend-chart-rate" width="760" height="220" aria-label="平台互动率折线图"></canvas>
+      <div id="trend-chart-legend"></div>
+    </div>
+    <div class="trend-chart">
+      <h3>每周需关注告警数</h3>
+      <canvas id="trend-chart-alerts" width="380" height="190" aria-label="每周需关注告警数柱状图"></canvas>
+    </div>
+  </div>
+  <h3 class="trend-subhead">平台维度对比</h3>
+  <div class="trend-wrap">
+    <table id="trend-platform-table">
+      <thead>
+        <tr>
+          <th>平台</th>
+          <th>最新周互动率</th>
+          <th>上周</th>
+          <th>环比变化</th>
+          <th>基线</th>
+          <th>最新状态</th>
+          <th>告警周 / 告警数</th>
+          <th>最佳 / 最差周</th>
+        </tr>
+      </thead>
+      <tbody id="trend-platform-rows"></tbody>
+    </table>
+  </div>
   <div class="trend-wrap">
     <table id="trend-table">
       <thead>
@@ -162,6 +209,18 @@
       <tbody id="trend-rows"></tbody>
     </table>
   </div>
+</section>
+
+<section id="reports">
+  <div class="section-head">
+    <h2>周报</h2>
+    <div class="week-nav">
+      <button type="button" id="report-generate" title="生成上一完整自然周周报并落库（同周幂等）">生成周报</button>
+    </div>
+  </div>
+  <div id="report-meta" class="muted"></div>
+  <pre id="report-latest" class="report-md" hidden></pre>
+  <div id="report-history" class="report-history"></div>
 </section>
 
 <section id="cadence">
@@ -572,17 +631,246 @@
     var end = w.week_end || "";
     return end.length >= 10 ? end.slice(5) : end;
   }
+  var TREND_COLORS = ["#2563eb", "#d97706", "#059669", "#dc2626", "#7c3aed", "#0891b2"];
+  function fmtDelta(v) {
+    if (v === null || v === undefined || isNaN(Number(v))) { return "—"; }
+    var n = Number(v);
+    return (n > 0 ? "+" : "") + (n * 100).toFixed(1) + " pp";
+  }
+  function setupCanvas(canvas, height) {
+    if (!canvas || !canvas.getContext) { return null; }
+    var dpr = window.devicePixelRatio || 1;
+    var width = Math.max(240, canvas.clientWidth || 360);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    canvas.style.height = height + "px";
+    var ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx: ctx, w: width, h: height };
+  }
+  function drawEmptyChart(ctx, w, h, text) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#6b7280";
+    ctx.font = "13px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, w / 2, h / 2);
+  }
+  function drawRateChart(series) {
+    var canvas = $("trend-chart-rate");
+    var legend = $("trend-chart-legend");
+    var setup = setupCanvas(canvas, 220);
+    if (!setup) { return; }
+    var ctx = setup.ctx, w = setup.w, h = setup.h;
+    ctx.clearRect(0, 0, w, h);
+    var weeks = (series && series.weeks) || [];
+    var plats = (series && series.platforms) || [];
+    var maxVal = 0, hasValue = false;
+    plats.forEach(function (p) {
+      (p.points || []).forEach(function (pt) {
+        if (pt.engagement_rate_median !== null && pt.engagement_rate_median !== undefined) {
+          hasValue = true;
+          maxVal = Math.max(maxVal, Number(pt.engagement_rate_median));
+        }
+        if (pt.baseline_median !== null && pt.baseline_median !== undefined) {
+          maxVal = Math.max(maxVal, Number(pt.baseline_median));
+        }
+      });
+    });
+    if (legend) { legend.textContent = ""; }
+    if (!weeks.length || !plats.length || !hasValue) {
+      drawEmptyChart(ctx, w, h, "暂无平台互动率趋势数据");
+      return;
+    }
+    var yMax = Math.max(0.05, maxVal * 1.25);
+    var padL = 48, padR = 62, padT = 14, padB = 26;
+    var plotW = Math.max(40, w - padL - padR), plotH = Math.max(40, h - padT - padB);
+    function xAt(i) {
+      return weeks.length === 1 ? padL + plotW / 2 : padL + (plotW * i / (weeks.length - 1));
+    }
+    function yAt(v) { return padT + plotH * (1 - (Number(v) / yMax)); }
+    ctx.font = "11px sans-serif";
+    ctx.lineWidth = 1;
+    for (var g = 0; g <= 4; g++) {
+      var gv = yMax * g / 4;
+      var gy = yAt(gv);
+      ctx.strokeStyle = "rgba(148,163,184,0.28)";
+      ctx.beginPath();
+      ctx.moveTo(padL, gy);
+      ctx.lineTo(w - padR, gy);
+      ctx.stroke();
+      ctx.fillStyle = "#6b7280";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(fmtRate(gv), padL - 6, gy);
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#6b7280";
+    weeks.forEach(function (wk, i) {
+      var lbl = (wk.week_start || "").slice(5);
+      ctx.fillText(lbl, xAt(i), h - padB + 8);
+    });
+    plats.forEach(function (p, pi) {
+      var color = TREND_COLORS[pi % TREND_COLORS.length];
+      var pts = p.points || [];
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.25;
+      ctx.globalAlpha = 0.35;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      var hasBase = false;
+      pts.forEach(function (pt, i) {
+        if (pt.baseline_median === null || pt.baseline_median === undefined) { return; }
+        var xx = xAt(i), yy = yAt(pt.baseline_median);
+        if (!hasBase) { ctx.moveTo(xx, yy); hasBase = true; }
+        else { ctx.lineTo(xx, yy); }
+      });
+      if (hasBase) { ctx.stroke(); }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      var started = false;
+      pts.forEach(function (pt, i) {
+        var v = pt.engagement_rate_median;
+        if (v === null || v === undefined) { started = false; return; }
+        var xx = xAt(i), yy = yAt(v);
+        if (!started) { ctx.moveTo(xx, yy); started = true; }
+        else { ctx.lineTo(xx, yy); }
+      });
+      ctx.stroke();
+      var lastIdx = -1;
+      pts.forEach(function (pt, i) {
+        var v = pt.engagement_rate_median;
+        if (v === null || v === undefined) { return; }
+        lastIdx = i;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(xAt(i), yAt(v), 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      if (lastIdx >= 0) {
+        var lv = pts[lastIdx].engagement_rate_median;
+        ctx.fillStyle = color;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(fmtRate(lv), Math.min(xAt(lastIdx) + 7, w - 56), yAt(lv));
+      }
+      if (legend) {
+        var item = el("span");
+        var dot = el("span", "legend-dot");
+        dot.style.background = color;
+        item.appendChild(dot);
+        item.appendChild(document.createTextNode(
+          p.platform + "（最新 " + fmtRate(p.latest) + " · " + stateLabel(p.state) + "）"
+        ));
+        legend.appendChild(item);
+      }
+    });
+  }
+  function drawAlertsChart(series) {
+    var canvas = $("trend-chart-alerts");
+    var setup = setupCanvas(canvas, 190);
+    if (!setup) { return; }
+    var ctx = setup.ctx, w = setup.w, h = setup.h;
+    ctx.clearRect(0, 0, w, h);
+    var weeks = (series && series.weeks) || [];
+    if (!weeks.length) {
+      drawEmptyChart(ctx, w, h, "暂无告警趋势数据");
+      return;
+    }
+    var maxCount = 0;
+    weeks.forEach(function (wk) { maxCount = Math.max(maxCount, Number(wk.alerts_count) || 0); });
+    var yMax = Math.max(1, maxCount);
+    var padL = 30, padR = 10, padT = 18, padB = 26;
+    var plotW = Math.max(40, w - padL - padR), plotH = Math.max(30, h - padT - padB);
+    function yAt(v) { return padT + plotH * (1 - (Number(v) / yMax)); }
+    ctx.font = "11px sans-serif";
+    for (var g = 0; g <= 2; g++) {
+      var gv = yMax * g / 2;
+      var gy = yAt(gv);
+      ctx.strokeStyle = "rgba(148,163,184,0.28)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, gy);
+      ctx.lineTo(w - padR, gy);
+      ctx.stroke();
+      ctx.fillStyle = "#6b7280";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(Math.round(gv)), padL - 5, gy);
+    }
+    var band = plotW / weeks.length;
+    var barW = Math.max(8, band * 0.62);
+    weeks.forEach(function (wk, i) {
+      var count = Number(wk.alerts_count) || 0;
+      var bx = padL + band * i + (band - barW) / 2;
+      var by = yAt(count);
+      var bh = Math.max(0, padT + plotH - by);
+      ctx.fillStyle = wk.is_anchor_week ? "#2563eb" : "#94a3b8";
+      if (bh > 0) { ctx.fillRect(bx, by, barW, bh); }
+      ctx.fillStyle = "#374151";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(String(count), bx + barW / 2, by - 2);
+      ctx.fillStyle = "#6b7280";
+      ctx.textBaseline = "top";
+      ctx.fillText((wk.week_start || "").slice(5), bx + barW / 2, h - padB + 8);
+    });
+  }
+  function renderTrendPlatforms(series) {
+    var rows = $("trend-platform-rows");
+    if (!rows) { return; }
+    rows.textContent = "";
+    var plats = (series && series.platforms) || [];
+    if (!plats.length) {
+      var trEmpty = el("tr");
+      var tdEmpty = el("td", "muted", "暂无平台维度数据");
+      tdEmpty.colSpan = 8;
+      trEmpty.appendChild(tdEmpty);
+      rows.appendChild(trEmpty);
+      return;
+    }
+    plats.forEach(function (p) {
+      var tr = el("tr");
+      tr.setAttribute("data-platform", p.platform || "");
+      tr.appendChild(el("td", null, p.platform || "—"));
+      tr.appendChild(el("td", null, fmtRate(p.latest)));
+      tr.appendChild(el("td", null, fmtRate(p.previous)));
+      tr.appendChild(el("td", null, fmtDelta(p.delta)));
+      var base = (p.baseline_median === null || p.baseline_median === undefined)
+        ? "基线缺失"
+        : (fmtRate(p.baseline_median) + "（" + (p.baseline_days || 0) + " 天）");
+      tr.appendChild(el("td", null, base));
+      var tdState = el("td");
+      tdState.appendChild(stateChip(p.state));
+      tr.appendChild(tdState);
+      tr.appendChild(el("td", null, (p.alert_weeks || 0) + " 周 / " + (p.alerts_total || 0) + " 条"));
+      var tdBest = el("td");
+      tdBest.appendChild(el("div", null, "最佳 " +
+        (p.best ? ((p.best.week_start || "").slice(5) + " " + fmtRate(p.best.value)) : "—")));
+      tdBest.appendChild(el("small", null, "最差 " +
+        (p.worst ? ((p.worst.week_start || "").slice(5) + " " + fmtRate(p.worst.value)) : "—")));
+      tr.appendChild(tdBest);
+      rows.appendChild(tr);
+    });
+  }
   function renderTrend(t) {
     var weeks = t.weeks || [];
     var counts = t.counts || {};
     var meta = $("trend-meta");
     var summary = $("trend-summary");
     var rowsBox = $("trend-rows");
+    var series = t.series || { weeks: [], platforms: [] };
     meta.textContent = "";
     summary.textContent = "";
     rowsBox.textContent = "";
     if (!weeks.length) {
       meta.textContent = "暂无趋势数据";
+      drawRateChart(series);
+      drawAlertsChart(series);
+      renderTrendPlatforms(series);
       return;
     }
     var first = weeks[0];
@@ -597,6 +885,9 @@
       summary.appendChild(el("span", "chip " + (d > 0 ? "pending" : (d < 0 ? "healthy" : "")), deltaText));
     }
     summary.appendChild(el("span", "chip", "平台：" + ((t.platforms || []).join(" / ") || "无快照")));
+    drawRateChart(series);
+    drawAlertsChart(series);
+    renderTrendPlatforms(series);
 
     weeks.slice().reverse().forEach(function (w) {
       var tr = el("tr", w.is_anchor_week ? "trend-current" : "");
@@ -950,6 +1241,41 @@
     });
   }
 
+  // ── 周报 ──
+  function renderReports(data) {
+    var reports = data.reports || [];
+    var latest = data.latest || (reports.length ? reports[0] : null);
+    var meta = $("report-meta");
+    var pre = $("report-latest");
+    var hist = $("report-history");
+    hist.textContent = "";
+    if (!latest) {
+      meta.textContent = "还没有周报：点「生成周报」，或由舰队日节奏调用 content_weekly_report.py 定时产出。";
+      pre.hidden = true;
+      pre.textContent = "";
+      return;
+    }
+    var summary = latest.summary || {};
+    var verdictLabels = {
+      clean: "本周无告警", converging: "较上周收敛", expanding: "较上周扩大", stable: "与上周持平"
+    };
+    meta.textContent = "共 " + (data.total || reports.length) + " 期 · 最新 " + (latest.week_start || "") +
+      " ~ " + (latest.week_end || "") + " · 触发 " + (latest.trigger || "—") +
+      " · 生成于 " + (latest.created_at || "") +
+      (summary.verdict ? (" · " + (verdictLabels[summary.verdict] || summary.verdict)) : "");
+    pre.hidden = false;
+    pre.textContent = latest.markdown || "";
+    reports.forEach(function (r) {
+      var row = el("div", "report-row");
+      row.appendChild(el("span", "chip", "#" + r.id));
+      row.appendChild(el("span", null, (r.week_start || "") + " ~ " + (r.week_end || "")));
+      row.appendChild(el("span", "muted", (r.trigger || "—") + " · " + (r.created_at || "")));
+      row.appendChild(el("span", "muted", "告警 " + (r.alerts_count == null ? "—" : r.alerts_count) +
+        (r.alerts_delta == null ? "" : ("（" + (r.alerts_delta > 0 ? "+" : "") + r.alerts_delta + "）"))));
+      hist.appendChild(row);
+    });
+  }
+
   // ── 加载 ──
   function loadBoard() {
     var st = $("status-filter").value;
@@ -999,9 +1325,13 @@
     return fetchJSON("/api/content/sync/history").then(renderSyncHistory);
   }
 
+  function loadReports() {
+    return fetchJSON("/api/content/reports" + params({ limit: 10 })).then(renderReports);
+  }
+
   function loadAll() {
     showError("");
-    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadScorecard(), loadTrend(), loadCadence(), loadPlatforms(), loadSyncHistory()]).catch(function (err) {
+    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadScorecard(), loadTrend(), loadReports(), loadCadence(), loadPlatforms(), loadSyncHistory()]).catch(function (err) {
       showError("加载失败：" + err.message);
     });
   }
@@ -1018,6 +1348,24 @@
     var btn = $("sync-all");
     btn.disabled = true;
     runAction("/api/content/sync", {}, "采集完成").then(function () { btn.disabled = false; });
+  });
+  $("report-generate").addEventListener("click", function () {
+    var btn = $("report-generate");
+    btn.disabled = true;
+    showError("");
+    showNotice("");
+    postJSON("/api/content/reports/generate", {}).then(function (data) {
+      if (!data || data.ok === false) {
+        showError("周报生成失败：" + ((data && data.error) || "failed"));
+        return;
+      }
+      var r = data.report || {};
+      showNotice((data.not_due ? "该周周报已存在 #" : "周报已生成 #") + (r.id || "?") +
+        " · " + (r.week_start || "") + " ~ " + (r.week_end || ""));
+      loadAll();
+    }).catch(function (err) {
+      showError("周报生成失败：" + err.message);
+    }).then(function () { btn.disabled = false; });
   });
   $("apply").addEventListener("click", function () { loadBoard().catch(function (e) { showError(e.message); }); });
   $("search").addEventListener("keydown", function (e) {

@@ -1,0 +1,14 @@
+story: us-cvl-weekly-report
+scenarios:
+  - id: acc-cvl-weekly-report-1
+    title: CLI 生成落库、同周幂等、force 追加与非法参数
+    probe: mcp-server/scripts/story_probe_weekly_report.py
+    case: acc-cvl-weekly-report-1
+  - id: acc-cvl-weekly-report-2
+    title: 样本周报结构、平台对比、Markdown 与只读工具
+    probe: mcp-server/scripts/story_probe_weekly_report.py
+    case: acc-cvl-weekly-report-2
+  - id: acc-cvl-weekly-report-3
+    title: 控制台周报读面、令牌门生成幂等与首页周报区块
+    probe: mcp-server/scripts/story_probe_weekly_report.py
+    case: acc-cvl-weekly-report-3

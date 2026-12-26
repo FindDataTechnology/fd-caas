@@ -202,10 +202,13 @@ def test_port_allocated_and_root_html(server):
     assert "同步记录" in text
     assert "指标体系体检" in text
     assert "多周指标趋势" in text
+    assert "周报" in text and "生成周报" in text
     assert "/api/content/platforms" in text
     assert "/api/content/sync/history" in text
     assert "/api/content/scorecard" in text
     assert "/api/content/trend" in text
+    assert "/api/content/reports" in text
+    assert "/api/content/reports/generate" in text
     assert "http://" not in text and "https://" not in text
 
 
@@ -302,6 +305,10 @@ def test_trend_endpoint(server):
     assert data["platforms"] == ["xiaohongshu"]
     assert data["weeks"][-1]["alerts_count"] == 1
     assert data["counts"]["latest_alerts"] == 1
+    assert data["series"]["weeks"][-1]["week_start"] == "2026-12-28"
+    assert data["series"]["platforms"][0]["platform"] == "xiaohongshu"
+    assert data["series"]["platforms"][0]["latest"] == data["weeks"][-1]["platforms"]["xiaohongshu"]["engagement_rate_median"]
+    assert len(data["series"]["platforms"][0]["points"]) == 4
 
     status, _, body = _get(port, "/api/content/trend?anchor=2026-12-30")
     assert status == 200 and json.loads(body)["weeks_requested"] == 4
@@ -713,3 +720,82 @@ def test_sync_route_token_validation_and_filters(server, env, monkeypatch):
         assert "同步记录" in html and "/api/content/sync/history" in html
     finally:
         fetchers.set_transport(None)
+
+def test_reports_endpoints_and_generate_flow(server, env):
+    port = server.server_address[1]
+
+    status, headers, body = _get(port, "/api/content/reports")
+    assert status == 200 and "application/json" in headers["content-type"]
+    assert json.loads(body) == {
+        "ok": True, "version": 1, "total": 0, "count": 0,
+        "latest": None, "reports": [],
+    }
+    for bad in ("0", "101", "abc", "5.5"):
+        status, _, body = _get(port, f"/api/content/reports?limit={bad}")
+        assert status == 400 and json.loads(body) == {"error": "invalid_limit"}, bad
+
+    status, data = _post(port, "/api/content/reports/generate", {"anchor": "2026-12-30"}, token=None)
+    assert status == 403 and data == {"error": "forbidden"}
+
+    status, data = _post(port, "/api/content/reports/generate", {"anchor": "bad"})
+    assert status == 400 and data == {"error": "invalid_day"}
+    status, data = _post(port, "/api/content/reports/generate", {"anchor": "2026-12-30", "weeks": 0})
+    assert status == 400 and data == {"error": "invalid_weeks"}
+    for bad_body in ({"anchor": "2026-12-30", "weeks": "4"},
+                     {"anchor": "2026-12-30", "weeks": True},
+                     {"anchor": "2026-12-30", "force": "yes"}):
+        status, data = _post(port, "/api/content/reports/generate", bad_body)
+        assert status == 400 and data == {"error": "invalid_body"}, bad_body
+    status, data = _post(port, "/api/content/reports/generate", raw=b"not-json")
+    assert status == 400 and data == {"error": "invalid_body"}
+    status, data = _post(port, "/api/content/reports/generate", payload=None)
+    assert status == 400 and data == {"error": "invalid_body"}
+
+    before = _table_counts(env["db"])
+    status, data = _post(port, "/api/content/reports/generate", {"anchor": "2026-12-30"})
+    assert status == 200 and data["ok"] is True and data["not_due"] is False
+    rep = data["report"]
+    assert rep["trigger"] == "console"
+    assert rep["week_start"] == "2026-12-28" and rep["week_end"] == "2027-01-03"
+    assert "# 视频内容飞轮周报（2026-12-28 ~ 2027-01-03）" in rep["markdown"]
+    assert rep["summary"]["anchor"] == "2026-12-30"
+
+    status, ctx, body = _get(port, "/api/content/reports?limit=5")
+    hist = json.loads(body)
+    assert status == 200 and ctx["content-type"].startswith("application/json")
+    assert hist["ok"] is True and hist["total"] == 1 and hist["count"] == 1
+    assert hist["latest"]["id"] == rep["id"]
+    assert hist["reports"][0]["markdown"] == rep["markdown"]
+    assert hist["reports"][0]["summary"]["version"] == 1
+
+    status, data = _post(port, "/api/content/reports/generate", {"anchor": "2026-12-31"})
+    assert status == 200 and data["ok"] is True and data["not_due"] is True
+    assert data["reason"] == "already_generated" and data["report"]["id"] == rep["id"]
+    status, _, body = _get(port, "/api/content/reports")
+    assert json.loads(body)["total"] == 1
+
+    status, data = _post(port, "/api/content/reports/generate",
+                         {"anchor": "2026-12-31", "force": True})
+    assert status == 200 and data["ok"] is True and data["not_due"] is False
+    assert data["report"]["id"] > rep["id"]
+    status, _, body = _get(port, "/api/content/reports")
+    after = json.loads(body)
+    assert after["total"] == 2 and after["latest"]["id"] == data["report"]["id"]
+
+    # 读接口只读：GET 前后各表行数不变
+    c1 = _table_counts(env["db"])
+    status, _, _ = _get(port, "/api/content/reports?limit=10")
+    assert status == 200
+    c2 = _table_counts(env["db"])
+    assert c1 == c2
+    assert c1["weekly_reports"] == 2 and before["weekly_reports"] == 0
+
+    status, data = _post(port, "/api/content/reports", {})
+    assert status == 405 and data == {"error": "method_not_allowed"}
+    # GET 写路由 → 405；POST 只读路由 → 405
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("GET", "/api/content/reports/generate")
+    resp = conn.getresponse()
+    body = resp.read()
+    conn.close()
+    assert resp.status == 405 and json.loads(body) == {"error": "method_not_allowed"}

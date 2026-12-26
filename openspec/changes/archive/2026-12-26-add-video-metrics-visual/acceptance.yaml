@@ -1,0 +1,14 @@
+story: us-cvl-metrics-visual
+scenarios:
+  - id: acc-cvl-metrics-visual-1
+    title: 空库 series 形状与只读
+    probe: mcp-server/scripts/story_probe_metrics_visual.py
+    case: acc-cvl-metrics-visual-1
+  - id: acc-cvl-metrics-visual-2
+    title: 双平台两周趋势序列、对比字段与单周置空
+    probe: mcp-server/scripts/story_probe_metrics_visual.py
+    case: acc-cvl-metrics-visual-2
+  - id: acc-cvl-metrics-visual-3
+    title: 控制台折线图容器、平台对比表与 trend series 接口
+    probe: mcp-server/scripts/story_probe_metrics_visual.py
+    case: acc-cvl-metrics-visual-3

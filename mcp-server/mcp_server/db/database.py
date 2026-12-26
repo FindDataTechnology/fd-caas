@@ -410,6 +410,25 @@ def init_schema(db_path: Optional[Path] = None) -> None:
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sync_runs_time ON sync_runs(finished_at)")
 
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS weekly_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            trigger TEXT NOT NULL DEFAULT 'cli',
+            anchor TEXT NOT NULL,
+            week_start TEXT NOT NULL,
+            week_end TEXT NOT NULL,
+            weeks INTEGER NOT NULL DEFAULT 4,
+            ok INTEGER NOT NULL DEFAULT 0,
+            error TEXT,
+            alerts_count INTEGER,
+            alerts_delta INTEGER,
+            summary JSON,
+            markdown TEXT
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_weekly_reports_week ON weekly_reports(week_start, id)")
+
     conn.commit()
     conn.close()
 

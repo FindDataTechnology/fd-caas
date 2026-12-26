@@ -12,6 +12,7 @@ from ..db import database
 
 from ..content_loop import attribution, cadence, collect, fetchers, inbox, replay, reply, review, store, sync
 from ..content_loop import metrics as metrics_core
+from ..content_loop import weekly_report as weekly_report_core
 from ..content_loop import platform_health as platform_health_core
 from ..content_loop.fetchers import FetchError
 from ..content_loop.reply import ReplyError
@@ -574,9 +575,21 @@ def metrics_scorecard(anchor: Optional[str] = None) -> dict:
 
 def metrics_trend(weeks: int = 4, anchor: Optional[str] = None) -> dict:
     """多周指标趋势（自然周，时间升序，1..12 周）：每周四层指标摘要、效果层平台互动率/播放中位数与
-    基线状态、告警明细与告警数变化。只读；口径复用周复盘与指标体检。"""
+    基线状态、告警明细与告警数变化（含图表/平台对比用 series）。只读；口径复用周复盘与指标体检。"""
     try:
         return {"ok": True, **metrics_core.build_trend(weeks=weeks, anchor=anchor)}
+    except ValueError as exc:
+        code = str(exc)
+        if code not in ("invalid_day", "invalid_now", "invalid_weeks"):
+            raise
+        return {"ok": False, "error": code}
+
+
+def metrics_weekly_report(anchor: Optional[str] = None, weeks: int = 4) -> dict:
+    """周报（只读计算，不落库）：四层体检 + 多周趋势 + 平台对比 + 亮点/风险/建议动作 + Markdown。
+    anchor 缺省为上一完整自然周；口径复用指标体检与多周趋势。"""
+    try:
+        return {"ok": True, **weekly_report_core.build_weekly_report(anchor=anchor, weeks=weeks)}
     except ValueError as exc:
         code = str(exc)
         if code not in ("invalid_day", "invalid_now", "invalid_weeks"):

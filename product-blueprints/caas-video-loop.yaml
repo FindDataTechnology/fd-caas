@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 18
+version: 20
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -870,6 +870,119 @@ user_stories:
       changes: [add-video-metrics-trend]
       repos: [fd-caas]
 
+  - id: us-cvl-metrics-visual
+    title: 趋势可视化：平台互动率折线图、每周告警柱状图与平台维度对比
+    as_a: r-operator
+    i_want: >-
+      在控制台「多周指标趋势」里直接看到每个平台按周的互动率折线（含 28 天基线虚线）、每周需关注告警数柱状图，
+      以及平台维度对比表（最新周 / 上周 / 环比 / 基线 / 状态 / 告警周与告警数 / 最佳最差周）
+    so_that: >-
+      不只看汇总数字和表格，而是一眼看出哪个平台在掉、从哪周开始掉、是否跌破基线，方便决定下周选题与投放动作
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-metrics-visual-1
+        given: >-
+          空库（content_items / metrics_snapshots / content_notes 均无行）
+        when: >-
+          调 metrics_trend(weeks=2, anchor="2026-12-30")；比较各表行数
+        then: >-
+          ok=true；series.weeks 两条（2026-12-21 / 2026-12-28，仅后者 is_anchor_week=true，alerts_count 均为 0）
+          且与 weeks 窗口逐项对齐；series.platforms=[]；不写表
+      - id: acc-cvl-metrics-visual-2
+        given: >-
+          published 内容 3 条；xiaohongshu 与 douyin 双平台 2026-11-16 基线 0.16、上一周 2026-12-08 快照 0.16、
+          当前周 2026-12-15 xiaohongshu 点赞 50（互动率 0.11）与 douyin 点赞 100（0.16）
+        when: >-
+          调 metrics_trend(weeks=2, anchor="2026-12-16") 与 weeks=1 同 anchor，重复调用比较
+        then: >-
+          series.platforms 顺序 [douyin, xiaohongshu]；xiaohongshu points 两周、latest=0.11 / previous=0.16 /
+          delta=-0.05 / baseline_median=0.16 / baseline_days=28 / state=alert / alert_weeks=1 / alerts_total=3 /
+          best={2026-12-07,0.16} / worst={2026-12-14,0.11}，上周 point no_baseline(21 天)、当前周 point 3 条告警；
+          与 weeks 各平台 state / baseline_days / 互动率 / 平台告警数逐项一致；douyin healthy / delta=0.0 / 0 告警；
+          weeks=1 时 previous 与 delta 为 null、best 与 worst 同周；重复调用一致；不写表
+      - id: acc-cvl-metrics-visual-3
+        given: >-
+          同场景 2 的库；console_server.create_console_server(..., token="probe-visual-token")（port=0）
+        when: >-
+          GET /、GET /api/content/trend?weeks=2&anchor=2026-12-16、GET ...?weeks=1&anchor=2026-12-16、
+          GET ...?anchor=bad-day、POST /api/content/trend；比较请求前后各表行数
+        then: >-
+          首页 200 且含「平台互动率折线图」「每周需关注告警数」「平台维度对比」、trend-chart-rate /
+          trend-chart-alerts / trend-platform-table / trend-platform-rows / drawRateChart / drawAlertsChart /
+          renderTrendPlatforms / getContext("2d")，且无 http:// 或 https:// 外链；trend 接口 200 且与
+          build_trend 一致（series 双平台、xiaohongshu latest=0.11 / delta=-0.05 / alerts_total=3），单周 delta=null；
+          非法 anchor 400 {"error":"invalid_day"}；POST 405 {"error":"method_not_allowed"}；各表行数不变
+    links:
+      changes: [add-video-metrics-visual]
+      repos: [fd-caas]
+
+  - id: us-cvl-weekly-report
+    title: 周报：周结论 / 亮点 / 风险 / 建议动作、Markdown 存档与舰队日节奏幂等产出
+    as_a: r-operator
+    i_want: >-
+      每周自动拿到一份可存档的周报（本周结论、亮点、需关注告警、平台维度对比、建议动作的 Markdown），
+      能在控制台一键生成并查看历史周报，也能通过 metrics_weekly_report 工具与 CLI 定时产出，同一自然周不重复落库
+    so_that: >-
+      持续迭代每周都有可追溯的复盘依据与下一步动作，不再靠临时拼数据；舰队日节奏每天跑也只会在新的一周自动产出一期
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-weekly-report-1
+        given: >-
+          空库（weekly_reports 表存在且为空）
+        when: >-
+          依次调 weekly_report.main(["--db",...,"--anchor","2026-12-23","--weeks","2"])、再以同自然周
+          "--anchor","2026-12-25" 调一次、再带 "--force" 调一次；查 list_weekly_reports(limit=5)；
+          另调非法 anchor "bad"、非法 weeks 0 与非法 limit（0/101/True/"5"）；比较各表行数
+        then: >-
+          首次 rc=0、ok=true、not_due=false、report 元信息 trigger=cli / anchor=2026-12-23 /
+          week_start=2026-12-21 / week_end=2026-12-27 / weeks=2，weekly_reports +1 且其他表行数不变，
+          Markdown 含「# 视频内容飞轮周报（2026-12-21 ~ 2026-12-27）」；同周再跑 rc=0 且 not_due=true /
+          reason=already_generated、返回原 report.id、不增行；--force 追加新 id 且 +1 行；列表 total=2、
+          latest.id 为最新一期、顺序新→旧；非法 anchor rc=1 {"ok":false,"error":"invalid_day"}、非法 weeks
+          rc=1 {"ok":false,"error":"invalid_weeks"}、非法 limit 抛 invalid_limit
+      - id: acc-cvl-weekly-report-2
+        given: >-
+          published 内容 3 条；xiaohongshu 基线快照 2026-11-16 起 0.16、上一周 2026-12-08 快照 0.16、
+          当前周 2026-12-15 点赞 50（互动率 0.11）
+        when: >-
+          调 weekly_report.build_weekly_report(anchor="2026-12-16", weeks=2) 与
+          tools.metrics_weekly_report(anchor="2026-12-16", weeks=2)，及非法 anchor / weeks；比较各表行数
+        then: >-
+          version=1、week_start=2026-12-14 / week_end=2026-12-20、verdict=expanding；counts.trend
+          latest_alerts=3 / previous_alerts=0 / alerts_delta=3；output slots_ok=4 / slots_total=9；
+          platforms 仅 xiaohongshu 且 latest=0.11 / previous=0.16 / delta=-0.05 / baseline_median=0.16 /
+          baseline_days=28 / state=alert / alert_weeks=1 / alerts_total=3 / best={2026-12-07,0.16} /
+          worst={2026-12-14,0.11}；attention 为 likes / engagement_rate / like_rate；actions 含
+          「优先复盘 xiaohongshu 跌破基线的 3 条告警」与「告警较上周增加 3 条」；risks 含「产出槽无数据 5 个」；
+          Markdown 含「## 本周结论」「## 亮点」「## 需关注告警（3 条）」「## 平台维度对比」「## 建议动作」、
+          平台对比表行「| xiaohongshu | 11.0% | 16.0% | -5.0 pp | 16.0%（28 天） | 需关注 | 1 周 / 3 条 |」与
+          「- 效果：xiaohongshu 互动 11.0%（需关注，基线 16.0%（28 天））」；metrics_weekly_report 与
+          build_weekly_report 一致（多 ok=true）且只读；非法 weeks 返回 invalid_weeks、非法 anchor 返回 invalid_day
+      - id: acc-cvl-weekly-report-3
+        given: >-
+          空库；console_server.create_console_server(..., token="probe-report-token")（port=0）
+        when: >-
+          GET /、GET /api/content/reports（及 limit=0/101/abc/5.5）、POST /api/content/reports/generate
+          （无令牌、非法 anchor、weeks=0、非法 body、非 JSON、合法 anchor=2026-12-30）、GET /api/content/reports?limit=5、
+          同周 anchor=2026-12-31 再 POST、带 force=true 再 POST、GET /api/content/reports?limit=10、
+          POST /api/content/reports、GET /api/content/reports/generate
+        then: >-
+          首页 200 且含「周报」「生成周报」、report-generate / report-latest / report-history /
+          /api/content/reports / /api/content/reports/generate / renderReports / loadReports，且无外链；
+          初始 GET total=0 / count=0 / latest=null / reports=[]，非法 limit 400 {"error":"invalid_limit"}；
+          无令牌 403 {"error":"forbidden"}；非法 anchor 400 invalid_day、weeks=0 400 invalid_weeks、
+          非整型 weeks / 非布尔 force / 非 JSON 均 400 invalid_body；合法 POST 200 ok=true / not_due=false、
+          trigger=console、week_start=2026-12-28 / week_end=2027-01-03、Markdown 含「# 视频内容飞轮周报
+          （2026-12-28 ~ 2027-01-03）」，weekly_reports=1 且其他表行数不变；GET 200 total=1、latest.id 对应、
+          Markdown 一致；同周再 POST 200 not_due=true / reason=already_generated、id 不变不增行；force POST
+          200 not_due=false 新 id、GET total=2 且 latest 为最新；GET 读面请求前后各表行数不变；
+          POST /api/content/reports 与 GET /api/content/reports/generate 均 405 {"error":"method_not_allowed"}
+    links:
+      changes: [add-video-weekly-report]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -1002,3 +1115,21 @@ history:
       告警数与告警明细，汇总 weeks_with_alerts / alerts_total / latest_alerts / previous_alerts / alerts_delta；
       新增本地工具 metrics_trend（stdio 60 → 61，hosted 保持 23，content-loop 组 31）；控制台新增
       GET /api/content/trend 与「多周指标趋势」区块及周次切换控件（weekly / scorecard / trend 共用 anchor）。
+  - version: 19
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-metrics-visual（趋势可视化）并挂 change add-video-metrics-visual：
+      metrics.build_trend 新增 series（weeks 告警数序列 + platforms 平台维度对比：points 每周互动率与基线 /
+      latest / previous / delta / baseline / state / alert_weeks / alerts_total / best / worst），
+      控制台「多周指标趋势」新增平台互动率折线图（Canvas 实线互动率 + 虚线基线）、每周需关注告警数柱状图
+      与「平台维度对比」表；工具面、schema 均不变。
+  - version: 20
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-weekly-report（周报）并挂 change add-video-weekly-report：
+      content_loop/weekly_report.py（build_weekly_report 只读合成周结论 / 亮点 / 告警 / 平台对比 / 建议动作 /
+      Markdown；generate_weekly_report 落库 weekly_reports 且同自然周幂等、force 追加；list_weekly_reports 读面）+
+      database.py 新增 weekly_reports 表 + 本地工具 metrics_weekly_report（stdio 61 → 62，hosted 保持 23，
+      content-loop 组 31 → 32）+ CLI 模块 weekly_report 与 scripts/content_weekly_report.py（舰队日节奏可每日调用）+
+      控制台新增 GET /api/content/reports 与 POST /api/content/reports/generate（令牌门）及首页「周报」区块
+      （生成按钮 + 最新周报 Markdown + 历史列表）。

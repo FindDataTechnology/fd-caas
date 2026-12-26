@@ -725,6 +725,15 @@ def test_trend_empty_db(env):
         assert w["loop"] == {"snapshot_coverage": None, "lessons_active": None}
         assert w["snapshots"] == {"ok": 0, "error": 0}
     assert r["platforms"] == []
+    assert r["series"]["weeks"] == [
+        {"week_start": "2026-12-14", "week_end": "2026-12-20",
+         "is_anchor_week": False, "alerts_count": 0},
+        {"week_start": "2026-12-21", "week_end": "2026-12-27",
+         "is_anchor_week": False, "alerts_count": 0},
+        {"week_start": "2026-12-28", "week_end": "2027-01-03",
+         "is_anchor_week": True, "alerts_count": 0},
+    ]
+    assert r["series"]["platforms"] == []
     assert r["counts"] == {
         "weeks": 3,
         "weeks_with_alerts": 0,
@@ -810,6 +819,22 @@ def test_trend_multi_week_baseline_alert_and_read_only(env):
     assert latest["quality"]["evidence_coverage"] == 1.0
     assert latest["by_state"]["alert"] == 3
     assert r["platforms"] == ["xiaohongshu"]
+    assert r["series"]["weeks"] == [
+        {"week_start": "2026-12-07", "week_end": "2026-12-13",
+         "is_anchor_week": False, "alerts_count": 0},
+        {"week_start": "2026-12-14", "week_end": "2026-12-20",
+         "is_anchor_week": True, "alerts_count": 3},
+    ]
+    p = r["series"]["platforms"][0]
+    assert p["platform"] == "xiaohongshu"
+    assert [pt["engagement_rate_median"] for pt in p["points"]] == [0.16, 0.11]
+    assert [pt["state"] for pt in p["points"]] == ["no_baseline", "alert"]
+    assert [pt["alerts_count"] for pt in p["points"]] == [0, 3]
+    assert p["latest"] == 0.11 and p["previous"] == 0.16 and p["delta"] == -0.05
+    assert p["baseline_median"] == 0.16 and p["baseline_days"] == 28
+    assert p["state"] == "alert" and p["alert_weeks"] == 1 and p["alerts_total"] == 3
+    assert p["best"] == {"week_start": "2026-12-07", "value": 0.16}
+    assert p["worst"] == {"week_start": "2026-12-14", "value": 0.11}
     assert r["counts"] == {
         "weeks": 2,
         "weeks_with_alerts": 1,
@@ -818,6 +843,53 @@ def test_trend_multi_week_baseline_alert_and_read_only(env):
         "previous_alerts": 0,
         "alerts_delta": 3,
     }
+
+
+def test_trend_series_two_platforms_and_single_week(env):
+    db = env["db"]
+    for iid in ("p1", "p2", "p3"):
+        _exec(db, "INSERT INTO content_items (id, slug, title, status, source_evidence,"
+                  " created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+              (iid, iid, iid, "published", json.dumps({"src": "probe"}),
+               "2026-11-01T00:00:00+00:00", "2026-11-01T00:00:00+00:00"))
+    for platform in ("xiaohongshu", "douyin"):
+        for iid in ("p1", "p2"):
+            _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+                      " VALUES (?,?,?,?,?)",
+                  (iid, platform, "2026-11-16T08:00:00+08:00", "f",
+                   _ok_payload(1000, 100, 20, 30, 10)))
+    # 上周：xhs 0.16 / douyin 0.10
+    for iid in ("p1", "p2"):
+        _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+                  " VALUES (?,?,?,?,?)",
+              (iid, "xiaohongshu", "2026-12-08T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+        _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+                  " VALUES (?,?,?,?,?)",
+              (iid, "douyin", "2026-12-08T11:00:00+08:00", "f", _ok_payload(1000, 60, 20, 15, 5)))
+    # 本周：xhs 0.11（告警）/ douyin 0.13（高于基线 0.10）
+    _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+              " VALUES (?,?,?,?,?)",
+          ("p3", "xiaohongshu", "2026-12-15T10:00:00+08:00", "f", _ok_payload(1000, 50, 20, 30, 10)))
+    _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+              " VALUES (?,?,?,?,?)",
+          ("p3", "douyin", "2026-12-15T11:00:00+08:00", "f", _ok_payload(1000, 100, 20, 20, 10)))
+
+    r = metrics.build_trend(weeks=2, anchor="2026-12-16")
+    series = {p["platform"]: p for p in r["series"]["platforms"]}
+    assert sorted(series) == ["douyin", "xiaohongshu"]
+    assert series["douyin"]["latest"] == 0.15 and series["douyin"]["previous"] == 0.10
+    assert series["douyin"]["delta"] == 0.05 and series["douyin"]["state"] == "above_baseline"
+    assert series["douyin"]["baseline_median"] == 0.10 and series["douyin"]["baseline_days"] == 28
+    assert series["douyin"]["alert_weeks"] == 0 and series["douyin"]["alerts_total"] == 0
+    assert series["xiaohongshu"]["delta"] == -0.05 and series["xiaohongshu"]["alert_weeks"] == 1
+    assert series["xiaohongshu"]["best"] == {"week_start": "2026-12-07", "value": 0.16}
+    assert series["xiaohongshu"]["worst"] == {"week_start": "2026-12-14", "value": 0.11}
+
+    one = metrics.build_trend(weeks=1, anchor="2026-12-16")
+    xhs_one = one["series"]["platforms"][1]
+    assert xhs_one["platform"] == "xiaohongshu"
+    assert xhs_one["previous"] is None and xhs_one["delta"] is None
+    assert xhs_one["points"][0]["week_start"] == "2026-12-14"
 
 
 def test_trend_deterministic(env):

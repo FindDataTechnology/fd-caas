@@ -6,7 +6,8 @@
   /api/content/item/<id_or_slug>  单条详情（content_item_view）
   /api/content/weekly?anchor=     周复盘（M11 weekly_review）
   /api/content/scorecard?anchor=  指标体检（24 指标四层 scorecard + 基线判定）
-  /api/content/trend?weeks=&anchor=  多周指标趋势（1..12 周，默认 4；时间升序）
+  /api/content/trend?weeks=&anchor=  多周指标趋势（1..12 周，默认 4；时间升序；含 series 平台维度对比）
+  /api/content/reports?limit=     已生成周报读面（weekly_reports；limit 1..100，默认 10，新→旧）
   /api/content/cadence?day=       舰队日节奏 9 槽（M10 build_cadence_board）
   /api/content/inbox?limit=       闸口待办（M8 build_inbox）
   /api/content/platforms          平台健康读面（add-video-platform-adapters build_board）
@@ -19,13 +20,14 @@
   /api/content/platforms/reset    解除平台熔断（platform_health_reset）
   /api/content/platforms/probe    平台干跑探针（platform_health(probe=True)；不输入不发送）
   /api/content/sync               批量采集已发布内容的评论与指标（content_sync；可带 item/platform/limit/comments/metrics）
+  /api/content/reports/generate   生成并落库周报（weekly_report.generate_weekly_report(trigger="console")；同周幂等）
   /api/content/sync/history       同步运行记录读面（sync_runs；limit 1..100，新→旧）
 
 错误约定：未知路径 / 未知 id → 404 {"error":"not_found"}；非法 anchor → 400 {"error":"invalid_day"}；
 非法 limit → 400 {"error":"invalid_limit"}；媒体越界 → 403 {"error":"forbidden"}；写路由缺/错令牌 →
 403 {"error":"forbidden"}；写请求体非 JSON 对象或缺必填 → 400 {"error":"invalid_body"}；对已知读路由
 发 POST 或对写路由发 GET → 405 {"error":"method_not_allowed"}。业务拒绝（核心函数返回 ok=false 且非
-not_found/unknown_platform）走 200 + 原样 JSON。
+not_found/unknown_platform）走 200 + 原样 JSON（周报生成同周幂等返回 ok=true, not_due=true）。
 """
 
 import argparse
@@ -45,6 +47,7 @@ from . import metrics as metrics_core
 from . import platform_health as platform_health_core
 from . import review as review_core
 from . import sync as sync_core
+from . import weekly_report as weekly_report_core
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
@@ -59,11 +62,12 @@ WRITE_ROUTES = (
     "/api/content/platforms/reset",
     "/api/content/platforms/probe",
     "/api/content/sync",
+    "/api/content/reports/generate",
 )
 
 _READ_EXACT = ("/api/content/board", "/api/content/weekly", "/api/content/cadence",
                "/api/content/inbox", "/api/content/platforms", "/api/content/sync/history",
-               "/api/content/scorecard", "/api/content/trend")
+               "/api/content/scorecard", "/api/content/trend", "/api/content/reports")
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "console" / "index.html"
 
@@ -201,6 +205,18 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 if str(exc) in ("invalid_day", "invalid_weeks"):
                     return self._error(400, str(exc))
+                raise
+            return self._send_json(200, data)
+
+        if path == "/api/content/reports":
+            limit = _int_param(qs, "limit")
+            try:
+                data = weekly_report_core.list_weekly_reports(
+                    limit=weekly_report_core.REPORT_DEFAULT_LIMIT if limit is None else limit
+                )
+            except ValueError as exc:
+                if str(exc) == "invalid_limit":
+                    return self._error(400, "invalid_limit")
                 raise
             return self._send_json(200, data)
 
@@ -367,6 +383,25 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             thread_id = _require_str(body, "thread_id")
             outcome = _require_str(body, "outcome")
             result = tools.engagement_record(thread_id, outcome, note=body.get("note"))
+            return self._send_result(result)
+
+        if path == "/api/content/reports/generate":
+            anchor = _optional_str(body, "anchor")
+            weeks = body.get("weeks", 4)
+            if isinstance(weeks, bool) or not isinstance(weeks, int):
+                raise ValueError("invalid_body")
+            force = body.get("force", False)
+            if not isinstance(force, bool):
+                raise ValueError("invalid_body")
+            try:
+                result = weekly_report_core.generate_weekly_report(
+                    anchor=anchor, weeks=weeks, trigger="console", force=force,
+                )
+            except ValueError as exc:
+                code = str(exc)
+                if code in ("invalid_day", "invalid_weeks"):
+                    return self._error(400, code)
+                raise
             return self._send_result(result)
 
         if path == "/api/content/platforms/reset":
