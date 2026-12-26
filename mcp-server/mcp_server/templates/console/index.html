@@ -114,6 +114,12 @@
   <div id="platforms-list" class="pf-grid"></div>
 </section>
 
+<section id="sync-history">
+  <h2>同步记录</h2>
+  <div id="sync-meta" class="muted"></div>
+  <div id="sync-runs" class="pf-grid"></div>
+</section>
+
 <section>
   <div class="filters">
     <select id="status-filter" aria-label="状态筛选"></select>
@@ -648,6 +654,66 @@
     });
   }
 
+  // ── 同步记录（sync_runs：每次采集的触发方 / 计数 / 跳过平台 / 失败摘要） ──
+  function syncTriggerLabel(trigger) {
+    var map = { console: "控制台按钮", tool: "MCP 工具", cli: "日节奏脚本", fleet: "舰队日节奏" };
+    return map[trigger] || (trigger || "tool");
+  }
+
+  function renderSyncHistory(data) {
+    var runs = (data && data.runs) || [];
+    var meta = $("sync-meta");
+    var box = $("sync-runs");
+    box.textContent = "";
+    if (!runs.length) {
+      meta.textContent = "还没有同步记录：点「采集全部」，或由舰队日节奏调用 content_sync（if_due_hours） / 脚本 content_sync_daily.py。";
+      return;
+    }
+    meta.textContent = "最近 " + runs.length + " 条 / 共 " + (data.total || runs.length) +
+      " 条 · 最近一次 " + (runs[0].finished_at || "") + "（" + syncTriggerLabel(runs[0].trigger) + "）";
+    runs.forEach(function (run) {
+      var failed = run.failed || 0;
+      var skipped = run.skipped || 0;
+      var partial = run.ok && (failed > 0 || skipped > 0);
+      var card = el("div", "pf-card" + ((run.ok && !partial) ? "" : " attention"));
+      var head = el("h3");
+      head.appendChild(el("span", "", "#" + run.id + " · " + syncTriggerLabel(run.trigger)));
+      if (run.ok) {
+        head.appendChild(el("span", "chip " + (partial ? "pending" : "ok"), partial ? "部分完成" : "全部成功"));
+      } else {
+        head.appendChild(el("span", "chip pending", "未执行"));
+      }
+      card.appendChild(head);
+      card.appendChild(el("small", "", (run.finished_at || "—") + (run.error ? (" · " + run.error) : "")));
+      if (run.ok) {
+        var line = "目标 " + (run.targets || 0) + " · 成功 " + (run.succeeded || 0) +
+          " · 失败 " + failed + " · 跳过 " + skipped;
+        var totals = run.totals || {};
+        if (totals.comments) {
+          line += " · 评论新增 " + (totals.comments.inserted || 0) + " / 更新 " + (totals.comments.updated || 0);
+        }
+        if (totals.metrics) { line += " · 指标 " + (totals.metrics.ok || 0) + " 条"; }
+        card.appendChild(el("small", "", line));
+      }
+      var filter = run.filter || {};
+      var parts = [];
+      if (filter.content_item_id) { parts.push("内容 " + filter.content_item_id); }
+      if (filter.platform) { parts.push("平台 " + filter.platform); }
+      if (run.limit) { parts.push("limit " + run.limit); }
+      if (parts.length) { card.appendChild(el("small", "", "过滤：" + parts.join(" · "))); }
+      var sp = run.skipped_platforms || {};
+      var spNames = Object.keys(sp);
+      if (spNames.length) {
+        card.appendChild(el("small", "", "跳过平台：" + spNames.map(function (k) { return k + "（" + sp[k] + "）"; }).join("，")));
+      }
+      (run.failures || []).slice(0, 4).forEach(function (f) {
+        var where = [f.slug || f.content_item_id || "", f.platform || ""].filter(Boolean).join(" · ");
+        card.appendChild(el("small", "", "失败：" + (where ? where + " · " : "") + ((f.errors || []).join(" / ") || "failed")));
+      });
+      box.appendChild(card);
+    });
+  }
+
   // ── 加载 ──
   function loadBoard() {
     var st = $("status-filter").value;
@@ -674,9 +740,13 @@
     return fetchJSON("/api/content/platforms").then(renderPlatforms);
   }
 
+  function loadSyncHistory() {
+    return fetchJSON("/api/content/sync/history").then(renderSyncHistory);
+  }
+
   function loadAll() {
     showError("");
-    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadCadence(), loadPlatforms()]).catch(function (err) {
+    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadCadence(), loadPlatforms(), loadSyncHistory()]).catch(function (err) {
       showError("加载失败：" + err.message);
     });
   }

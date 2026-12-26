@@ -199,7 +199,9 @@ def test_port_allocated_and_root_html(server):
     assert "视频内容控制台" in text
     assert "<video" in text
     assert "闸口待办" in text and "本周复盘" in text and "平台健康" in text
+    assert "同步记录" in text
     assert "/api/content/platforms" in text
+    assert "/api/content/sync/history" in text
     assert "http://" not in text and "https://" not in text
 
 
@@ -611,13 +613,41 @@ def test_sync_route_token_validation_and_filters(server, env, monkeypatch):
         assert "comments" not in data["results"][0]
         assert [c["kind"] for c in calls] == ["metrics"]
 
+        # 同步记录：两次成功的 console 触发都在，且 trigger 为 console
+        status, headers, body = _get(port, "/api/content/sync/history?limit=5")
+        assert status == 200 and "application/json" in headers["content-type"]
+        hist = json.loads(body)
+        assert hist["ok"] is True and hist["total"] == 2 and hist["count"] == 2
+        assert [r["trigger"] for r in hist["runs"]] == ["console", "console"]
+        assert all(r["ok"] is True for r in hist["runs"])
+        assert hist["runs"][0]["id"] > hist["runs"][1]["id"]
+        status, _, body = _get(port, "/api/content/sync/history?limit=1")
+        limited = json.loads(body)
+        assert status == 200 and limited["total"] == 2 and limited["count"] == 1
+        assert limited["latest"]["id"] == hist["runs"][0]["id"]
+        for bad in ("0", "101", "abc", "5.5"):
+            status, _, body = _get(port, f"/api/content/sync/history?limit={bad}")
+            assert status == 400 and json.loads(body) == {"error": "invalid_limit"}, bad
+        status, data = _post(port, "/api/content/sync/history", {})
+        assert status == 405 and data == {"error": "method_not_allowed"}
+
         monkeypatch.delenv("VAAS_PLATFORM_FETCH", raising=False)
         status, data = _post(port, "/api/content/sync", {})
         assert status == 200 and data["ok"] is False and data["error"] == "fetch_disabled"
+        assert data["run_id"]
+
+        status, _, body = _get(port, "/api/content/sync/history")
+        after = json.loads(body)
+        assert status == 200 and after["total"] == 3
+        assert after["latest"]["id"] == data["run_id"]
+        assert after["latest"]["ok"] is False and after["latest"]["error"] == "fetch_disabled"
+        assert after["latest"]["trigger"] == "console"
+        assert after["runs"][1]["ok"] is True
 
         status, headers, body = _get(port, "/")
         html = body.decode("utf-8")
         assert status == 200
         assert "采集全部" in html and "/api/content/sync" in html
+        assert "同步记录" in html and "/api/content/sync/history" in html
     finally:
         fetchers.set_transport(None)

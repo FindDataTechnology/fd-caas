@@ -383,6 +383,33 @@ def init_schema(db_path: Optional[Path] = None) -> None:
         )
     """)
 
+    # ─── 同步运行记录（openspec: add-video-sync-cadence）────────────────────
+    # 每次 content_sync 执行（含 fetch_disabled）落一行，供「同步记录」读面与
+    # if_due_hours 去重判断：最近一次全量成功时间 + 逐目标失败摘要。
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sync_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            started_at TEXT NOT NULL,
+            finished_at TEXT NOT NULL,
+            trigger TEXT NOT NULL DEFAULT 'tool',
+            ok INTEGER NOT NULL DEFAULT 0,
+            error TEXT,
+            filter_item TEXT,
+            filter_platform TEXT,
+            limit_n INTEGER,
+            comments INTEGER NOT NULL DEFAULT 1,
+            metrics INTEGER NOT NULL DEFAULT 1,
+            targets INTEGER NOT NULL DEFAULT 0,
+            succeeded INTEGER NOT NULL DEFAULT 0,
+            failed INTEGER NOT NULL DEFAULT 0,
+            skipped INTEGER NOT NULL DEFAULT 0,
+            skipped_platforms JSON,
+            totals JSON,
+            results JSON
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sync_runs_time ON sync_runs(finished_at)")
+
     conn.commit()
     conn.close()
 

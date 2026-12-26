@@ -103,6 +103,7 @@
         "engagement_fetch",
         "metrics_fetch",
         "content_sync",
+        "content_sync_history",
         "engagement_classify",
         "engagement_draft",
         "engagement_reply",
@@ -121,7 +122,7 @@
         "platform_health",
         "platform_health_reset"
       ],
-      "notes": "视频内容闭环本地工具面（add-video-content-loop）：内容台账读写 + 评论/指标采集落库；仅本地 stdio 面（采集依赖平台登录态与本地库），hosted 不注册。"
+      "notes": "视频内容闭环本地工具面（add-video-content-loop）：内容台账读写 + 评论/指标采集落库 + 批量同步与同步运行记录；仅本地 stdio 面（采集依赖平台登录态与本地库），hosted 不注册。"
     }
   ],
   "rules": {
@@ -162,6 +163,7 @@
       "engagement_fetch",
       "metrics_fetch",
       "content_sync",
+      "content_sync_history",
       "engagement_classify",
       "engagement_draft",
       "engagement_reply",

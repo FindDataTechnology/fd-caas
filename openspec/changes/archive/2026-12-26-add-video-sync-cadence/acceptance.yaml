@@ -1,0 +1,14 @@
+story: us-cvl-sync-cadence
+scenarios:
+  - id: acc-cvl-sync-cadence-1
+    title: 同步运行记录、历史读面与失败摘要
+    probe: mcp-server/scripts/story_probe_sync_cadence.py
+    case: acc-cvl-sync-cadence-1
+  - id: acc-cvl-sync-cadence-2
+    title: if_due_hours 去重只认最近一次全量干净成功
+    probe: mcp-server/scripts/story_probe_sync_cadence.py
+    case: acc-cvl-sync-cadence-2
+  - id: acc-cvl-sync-cadence-3
+    title: 日节奏 CLI 输出/退出码与控制台同步记录读面
+    probe: mcp-server/scripts/story_probe_sync_cadence.py
+    case: acc-cvl-sync-cadence-3

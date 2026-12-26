@@ -232,7 +232,7 @@ def metrics_fetch(
     return collected
 
 
-# ─── add-video-content-sync：已发布内容批量采集（1 工具） ─────────────────────
+# ─── add-video-content-sync / add-video-sync-cadence：批量采集与同步记录（2 工具） ─
 
 
 def content_sync(
@@ -241,22 +241,34 @@ def content_sync(
     limit: int = 20,
     comments: bool = True,
     metrics: bool = True,
+    if_due_hours: Optional[int] = None,
 ) -> dict:
-    """批量同步已发布内容（published/engaging/analyzed/learned）评论与指标。
+    """批量同步已发布内容（published/engaging/analyzed/learned）评论与指标，并记一条同步运行。
 
     枚举每条 content_item 的带 url 分发记录：抓评论落 comment_threads、抓指标落 metrics_snapshots。
-    - 默认沿用抓取开关 VAAS_PLATFORM_FETCH（关闭 → ok=false error="fetch_disabled"）。
+    - 默认沿用抓取开关 VAAS_PLATFORM_FETCH（关闭 → ok=false error="fetch_disabled"，也记一条失败运行）。
     - 可按 content_item_id（id 或 slug）/ platform 过滤；limit 仅作评论抓取条数（1..100，默认 20）。
     - comments / metrics 至少开一个；单条失败不中断，平台 login_required / platform_paused 后同平台剩余
-      目标标记 skipped；返回 targets / succeeded / failed / skipped / totals / results（ok=true 表示批次
-      已执行完成）。
+      目标标记 skipped；返回 targets / succeeded / failed / skipped / totals / results / run_id
+      （ok=true 表示批次已执行完成）。
+    - if_due_hours（1..168，可选）：最近 N 小时内已有全部成功的同步（targets>0、failed=0、skipped=0）时
+      直接返回 {ok:true, not_due:true, reason:"already_synced", last_run_at, last_run_id}，不触网不记新行；
+      供舰队日节奏多次触发去重。
     """
     try:
         return sync.sync_published(
             content_item_id=content_item_id, platform=platform, limit=limit,
-            comments=comments, metrics=metrics,
+            comments=comments, metrics=metrics, if_due_hours=if_due_hours, trigger="tool",
         )
     except sync.SyncError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def content_sync_history(limit: int = 20) -> dict:
+    """读同步运行记录（新→旧，limit 1..100）：每次 content_sync 的触发方、计数、跳过平台与失败摘要。"""
+    try:
+        return sync.list_sync_runs(limit=limit)
+    except ValueError as exc:
         return {"ok": False, "error": str(exc)}
 
 

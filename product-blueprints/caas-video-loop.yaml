@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 15
+version: 16
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -724,6 +724,61 @@ user_stories:
       changes: [add-video-content-sync]
       repos: [fd-caas]
 
+  - id: us-cvl-sync-cadence
+    title: 同步日节奏：运行记录、按需去重与舰队 cron 入口
+    as_a: r-video-fleet
+    i_want: >-
+      让 content_sync 能直接接进舰队日节奏（cron 多时刻触发也不重复抓）：每次同步写一条 sync_runs 运行记录，
+      支持 if_due_hours 按最近一次全量成功去重、content_sync_history 查历史与失败摘要、CLI 脚本
+      content_sync_daily.py 输出 JSON 与退出码，并在控制台看到「同步记录」卡片
+    so_that: >-
+      值守岗位不用猜上一次同步是否成功、失败在哪条分发，也不用自己写去重/日志拼接；重复触发不空耗平台抓取，
+      失败的运行能被下一轮及时重试
+    status: ready
+    roles: [r-video-fleet, r-operator]
+    acceptance:
+      - id: acc-cvl-sync-cadence-1
+        given: >-
+          台账有一条 published 内容带小红书分发与有效 cookies、VAAS_PLATFORM_FETCH=1 与假 transport；
+          sync_runs 为空
+        when: >-
+          调 content_sync(limit=3) 后调 content_sync_history(limit=5) 与非法 limit（0/101/True/"5"）；
+          关闭 VAAS_PLATFORM_FETCH 再调 content_sync() 并查 history；另起一库让 metrics 抛错再同步并查 history
+        then: >-
+          首次 ok=true 且带 run_id，sync_runs 一行 trigger=="tool"、ok=1、targets=1、succeeded=1、
+          failed=0、skipped=0、limit_n=3；history total=1、latest.id==run_id、filter 全空、failures=[]；
+          非法 limit 返回 ok=false error=="invalid_limit"；disabled 同步写一行 ok=0 error=="fetch_disabled"
+          targets=0；history 倒序为 disabled 在前；部分失败批次 failed=1 时 failures[0] 含 slug、平台、
+          skipped=false 与 metrics: 开头错误
+      - id: acc-cvl-sync-cadence-2
+        given: >-
+          同场景 1 的库与假 transport，metrics 可切换抛错；sync_runs 为空
+        when: >-
+          先用 if_due_hours=0/169/True/"6" 调 content_sync；再全量成功一次后调 content_sync(if_due_hours=6)；
+          做一次过滤同步后再调 if_due_hours=6；让全量 metrics 失败一次后再调 if_due_hours=6；
+          把最近全量成功时间改到 2026-12-20 后再调 if_due_hours=6
+        then: >-
+          非法 if_due_hours 均 ok=false error=="invalid_if_due_hours" 且零触网零记行；窗口内返回
+          ok=true not_due=true reason=="already_synced" last_run_id==首次 run_id，不触网不记行；
+          过滤成功不算全量成功，if_due 仍 not_due 且 last_run_id 仍是首次全量；全量失败后 if_due 允许重试
+          并成功落新行；窗口过期后重新执行并记新行
+      - id: acc-cvl-sync-cadence-3
+        given: >-
+          同场景 1 的库与假 transport；console_server.create_console_server 起的控制台（port=0）
+        when: >-
+          用 daily_sync.main(["--db",...,"--if-due-hours","6"]) 跑两次；GET /api/content/sync/history（limit=缺省/5/1、
+          非法 0/101/abc/5.5）与 POST 该路由；POST /api/content/sync；GET /；再用真子进程带
+          VAAS_PLATFORM_FETCH=0 跑 scripts/content_sync_daily.py
+        then: >-
+          CLI 首次 rc=0 且写 trigger=="cli" ok=1 行、limit_n=20，第二次 rc=0 返回 not_due 且不记新行；
+          GET history 200 可见 cli 与 console 两条且 console 在前，limit=1 只回 1 条并有 total；
+          非法 limit 400 {"error":"invalid_limit"}；POST history 405；首页含「同步记录」与
+          /api/content/sync/history 及 trigger 文案；disabled 子进程退出码 1、stdout JSON error=="fetch_disabled"
+          且写一行 trigger=="cli" ok=0 的 disabled 运行
+    links:
+      changes: [add-video-sync-cadence]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -833,3 +888,11 @@ history:
       VAAS_PLATFORM_FETCH 关闭返回 fetch_disabled）；新增本地工具 content_sync（stdio 57 → 58，hosted
       保持 23）；控制台新增 /api/content/sync 写路由（令牌门 + item/platform/limit/comments/metrics）
       与头部「采集全部」按钮。
+  - version: 16
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-sync-cadence（同步日节奏）并挂 change add-video-sync-cadence：
+      database.py 新增 sync_runs 表；sync.py 每次运行写运行记录、新增 if_due_hours（1..168，只认最近一次
+      全量干净成功）与 list_sync_runs（失败摘要/过滤/计数）；新增本地工具 content_sync_history（stdio
+      58 → 59，hosted 保持 23）；新增 CLI 模块 daily_sync.py 与 scripts/content_sync_daily.py（JSON + 退出码）；
+      控制台新增 GET /api/content/sync/history 与首页「同步记录」卡片。

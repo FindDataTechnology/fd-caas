@@ -17,6 +17,7 @@
   /api/content/platforms/reset    解除平台熔断（platform_health_reset）
   /api/content/platforms/probe    平台干跑探针（platform_health(probe=True)；不输入不发送）
   /api/content/sync               批量采集已发布内容的评论与指标（content_sync；可带 item/platform/limit/comments/metrics）
+  /api/content/sync/history       同步运行记录读面（sync_runs；limit 1..100，新→旧）
 
 错误约定：未知路径 / 未知 id → 404 {"error":"not_found"}；非法 anchor → 400 {"error":"invalid_day"}；
 非法 limit → 400 {"error":"invalid_limit"}；媒体越界 → 403 {"error":"forbidden"}；写路由缺/错令牌 →
@@ -41,6 +42,7 @@ from . import cadence, console, inbox
 from . import metrics as metrics_core
 from . import platform_health as platform_health_core
 from . import review as review_core
+from . import sync as sync_core
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
@@ -58,7 +60,7 @@ WRITE_ROUTES = (
 )
 
 _READ_EXACT = ("/api/content/board", "/api/content/weekly", "/api/content/cadence",
-               "/api/content/inbox", "/api/content/platforms")
+               "/api/content/inbox", "/api/content/platforms", "/api/content/sync/history")
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "console" / "index.html"
 
@@ -192,6 +194,16 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
         if path == "/api/content/platforms":
             data = platform_health_core.build_board()
             return self._send_json(200, {"ok": True, **data})
+
+        if path == "/api/content/sync/history":
+            limit = _int_param(qs, "limit")
+            try:
+                data = sync_core.list_sync_runs(limit=20 if limit is None else limit)
+            except ValueError as exc:
+                if str(exc) == "invalid_limit":
+                    return self._error(400, "invalid_limit")
+                raise
+            return self._send_json(200, data)
 
         if path.startswith("/media/"):
             return self._serve_media(path[len("/media/"):])
@@ -352,10 +364,13 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             or (not comments and not metrics)
         ):
             raise ValueError("invalid_body")
-        result = tools.content_sync(
-            content_item_id=item, platform=platform, limit=limit,
-            comments=comments, metrics=metrics,
-        )
+        try:
+            result = sync_core.sync_published(
+                content_item_id=item, platform=platform, limit=limit,
+                comments=comments, metrics=metrics, trigger="console",
+            )
+        except sync_core.SyncError:
+            raise ValueError("invalid_body")
         return self._send_result(result)
 
     # ── 其余非 GET/POST 一律 405 ──
