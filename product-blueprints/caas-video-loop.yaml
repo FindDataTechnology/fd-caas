@@ -32,7 +32,7 @@
 #   langchain social-media-agent ★3,096 MIT；social-auto-upload ★17,796 MIT（已 vendored）。
 
 schema: "product-blueprint/v1"
-version: 16
+version: 17
 updated: 2026-12-26
 domain: caas-video-loop
 
@@ -779,6 +779,50 @@ user_stories:
       changes: [add-video-sync-cadence]
       repos: [fd-caas]
 
+  - id: us-cvl-metrics-scorecard
+    title: 指标体系体检：24 指标四层 scorecard、基线判定与需关注告警
+    as_a: r-operator
+    i_want: >-
+      在控制台一屏看到产出 / 质量 / 效果 / 闭环四层 24 项指标的本周值、判定状态与需关注告警，
+      并通过 metrics_scorecard 工具让智能体拿到同一份体检结果
+    so_that: >-
+      不用分别对照指标字典与周复盘数据就能知道哪一层健康、哪项跌出基线带，持续迭代有明确的体检依据
+    status: ready
+    roles: [r-operator, r-video-fleet]
+    acceptance:
+      - id: acc-cvl-metrics-scorecard-1
+        given: >-
+          空库（content_items / metrics_snapshots / content_notes 均无行）
+        when: >-
+          调 metrics_scorecard("2026-12-30") 与非法 anchor "bad"；比较调用前后各表行数
+        then: >-
+          ok=true、四层 24 指标（9/3/10/2）、by_state={"no_value":24}、alerts=0、attention=[]；
+          非法 anchor 返回 {"ok":false,"error":"invalid_day"}；各表行数不变
+      - id: acc-cvl-metrics-scorecard-2
+        given: >-
+          published 内容 3 条（带 evidence）、xiaohongshu / douyin 回看窗基线快照（2026-11-30 起，
+          互动率 0.10）与本周快照（xiaohongshu 0.16、douyin likes=0 互动率 0.0）
+        when: >-
+          调 metrics_scorecard("2026-12-30") 两次
+        then: >-
+          产出九槽取值正确；quality evidence_coverage / snapshot_ok_rate 均 healthy；
+          effect engagement_rate 的 xiaohongshu=above_baseline（baseline_days=28、band=[0.07,0.13]）、
+          douyin=alert、总状态 alert；attention 恰为 douyin 的 likes / engagement_rate / like_rate 三条；
+          evaluations=25（2 平台 × 10 效果指标 + 5 周评估）；两次结果一致；不写表
+      - id: acc-cvl-metrics-scorecard-3
+        given: >-
+          同场景 2 的库；console_server.create_console_server(..., token="probe-scorecard-token")（port=0）
+        when: >-
+          GET /、GET /api/content/scorecard?anchor=2026-12-30、GET ...?anchor=bad-day、
+          POST /api/content/scorecard；比较请求前后各表行数
+        then: >-
+          首页 200 且含「指标体系体检」「需要关注」/api/content/scorecard 与渲染层容器；接口 200 返回与模块
+          一致的 counts / 四层顺序与周窗口 2026-12-28~2027-01-03；非法 anchor 400 {"error":"invalid_day"}；
+          POST 405 {"error":"method_not_allowed"}；各表行数不变
+    links:
+      changes: [add-video-metrics-scorecard]
+      repos: [fd-caas]
+
 history:
   - version: 1
     date: 2026-12-25
@@ -896,3 +940,10 @@ history:
       全量干净成功）与 list_sync_runs（失败摘要/过滤/计数）；新增本地工具 content_sync_history（stdio
       58 → 59，hosted 保持 23）；新增 CLI 模块 daily_sync.py 与 scripts/content_sync_daily.py（JSON + 退出码）；
       控制台新增 GET /api/content/sync/history 与首页「同步记录」卡片。
+  - version: 17
+    date: 2026-12-26
+    note: >-
+      新增 ready 故事 us-cvl-metrics-scorecard（指标体系体检）并挂 change add-video-metrics-scorecard：
+      metrics.build_scorecard 汇总四层 24 指标（当前值 / 判定状态 / 效果层按平台 28 天基线带 / attention 告警），
+      新增本地工具 metrics_scorecard（stdio 59 → 60，hosted 保持 23）；控制台新增 GET /api/content/scorecard
+      与首页「指标体系体检」区块（四层指标卡片、状态计数、需要关注列表）。

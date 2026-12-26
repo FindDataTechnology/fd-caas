@@ -1,4 +1,4 @@
-"""M11 add-video-metrics-system（工具层）：metric_dictionary / metrics_weekly_review + 注册 + 只读。"""
+"""M11 add-video-metrics-system（工具层）：metric_dictionary / metrics_weekly_review / metrics_scorecard + 注册 + 只读。"""
 
 import json
 import re
@@ -129,16 +129,54 @@ def test_weekly_review_is_read_only(env):
     assert _table_counts(env["db"]) == before
 
 
+def test_scorecard_tool_empty_db(env):
+    out = tools.metrics_scorecard("2026-12-30")
+    assert out["ok"] is True
+    assert out["counts"]["total"] == 24
+    assert out["counts"]["by_state"] == {"no_value": 24}
+    assert out["attention"] == []
+    assert [l["key"] for l in out["layers"]] == ["output", "quality", "effect", "loop"]
+
+
+def test_scorecard_tool_seeded(env):
+    _seed_one_each(env["db"])
+    out = tools.metrics_scorecard("2026-12-30")
+    assert out["ok"] is True
+    layers = {l["key"]: {m["key"]: m for m in l["metrics"]} for l in out["layers"]}
+    assert [layers["output"][k]["value"] for k in (
+        "topics_picked", "scripts_done", "clips_rendered", "issues_caught",
+        "distributions_done", "replies_sent", "leads_found", "metrics_collected",
+        "lessons_distilled")] == [1, 1, 1, 1, 1, 1, 1, 1, 1]
+    assert layers["effect"]["engagement_rate"]["platforms"]["xiaohongshu"]["value"] == 0.16
+    assert layers["effect"]["engagement_rate"]["platforms"]["xiaohongshu"]["state"] == "no_baseline"
+    assert layers["quality"]["evidence_coverage"]["state"] == "alert"
+    assert out["attention"][0]["metric"] == "evidence_coverage"
+
+
+def test_scorecard_tool_invalid_day(env):
+    assert tools.metrics_scorecard("bad") == {"ok": False, "error": "invalid_day"}
+    assert tools.metrics_scorecard("2026-13-01") == {"ok": False, "error": "invalid_day"}
+
+
+def test_scorecard_tool_is_read_only(env):
+    _seed_one_each(env["db"])
+    before = _table_counts(env["db"])
+    out = tools.metrics_scorecard("2026-12-30")
+    assert out["ok"] is True
+    assert _table_counts(env["db"]) == before
+
+
 def test_metrics_tools_registered_on_surface():
     tools_src = (MCP_DIR / "mcp_server" / "tools" / "content_loop.py").read_text(encoding="utf-8")
     main_src = (MCP_DIR / "mcp_server" / "main.py").read_text(encoding="utf-8")
     surface = json.loads((MCP_DIR / "tool-surface.json").read_text(encoding="utf-8"))
     grp = next(g for g in surface["tool_groups"] if g["group"] == "content-loop")
-    for name in ("metric_dictionary", "metrics_weekly_review"):
+    for name in ("metric_dictionary", "metrics_weekly_review", "metrics_scorecard"):
         assert f"def {name}(" in tools_src
         assert name in main_src
         assert name in grp["tools"]
         assert name in surface["rules"]["internal_tools"]
     hosted = (MCP_DIR / "tests" / "test_hosted_surface.py").read_text(encoding="utf-8")
     assert re.search(r"def test_stdio_surface_is_\d+_exact", hosted)
-    assert '"metric_dictionary"' in hosted and '"metrics_weekly_review"' in hosted
+    assert ('"metric_dictionary"' in hosted and '"metrics_weekly_review"' in hosted
+            and '"metrics_scorecard"' in hosted)

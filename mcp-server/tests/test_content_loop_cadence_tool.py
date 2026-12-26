@@ -130,6 +130,6 @@ def test_cadence_tools_registered():
         assert name in surface["rules"]["internal_tools"]
     assert "invalid_day" in tools_src
     hosted = (MCP_DIR / "tests" / "test_hosted_surface.py").read_text(encoding="utf-8")
-    assert "test_stdio_surface_is_59_exact" in hosted
+    assert "test_stdio_surface_is_60_exact" in hosted
     assert '"fleet_cadence_contract"' in hosted and '"fleet_cadence_board"' in hosted
-    assert len(grp["tools"]) == 29
+    assert len(grp["tools"]) == 30

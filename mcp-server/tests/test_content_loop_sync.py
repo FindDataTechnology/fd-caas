@@ -455,7 +455,7 @@ def test_content_sync_registration():
         assert name in can_block and name in exc_block
         assert name in grp["tools"]
         assert name in surface["rules"]["internal_tools"]
-    assert len(grp["tools"]) == 29
+    assert len(grp["tools"]) == 30
     hosted = (MCP_DIR / "tests" / "test_hosted_surface.py").read_text(encoding="utf-8")
-    assert "test_stdio_surface_is_59_exact" in hosted
+    assert "test_stdio_surface_is_60_exact" in hosted
     assert '"content_sync"' in hosted and '"content_sync_history"' in hosted

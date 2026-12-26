@@ -1,0 +1,14 @@
+story: us-cvl-metrics-scorecard
+scenarios:
+  - id: acc-cvl-metrics-scorecard-1
+    title: 空库 24 指标全 no_value、非法 anchor 与只读
+    probe: mcp-server/scripts/story_probe_metrics_scorecard.py
+    case: acc-cvl-metrics-scorecard-1
+  - id: acc-cvl-metrics-scorecard-2
+    title: 四层取值、效果层 28 天基线判定与需关注告警
+    probe: mcp-server/scripts/story_probe_metrics_scorecard.py
+    case: acc-cvl-metrics-scorecard-2
+  - id: acc-cvl-metrics-scorecard-3
+    title: 控制台 scorecard 读面、405/400 与首页指标体系体检区块
+    probe: mcp-server/scripts/story_probe_metrics_scorecard.py
+    case: acc-cvl-metrics-scorecard-3

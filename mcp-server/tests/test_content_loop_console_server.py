@@ -200,8 +200,10 @@ def test_port_allocated_and_root_html(server):
     assert "<video" in text
     assert "闸口待办" in text and "本周复盘" in text and "平台健康" in text
     assert "同步记录" in text
+    assert "指标体系体检" in text
     assert "/api/content/platforms" in text
     assert "/api/content/sync/history" in text
+    assert "/api/content/scorecard" in text
     assert "http://" not in text and "https://" not in text
 
 
@@ -258,6 +260,30 @@ def test_weekly_endpoint(server):
     status, _, body = _get(port, "/api/content/weekly?anchor=bad-day")
     assert status == 400
     assert json.loads(body) == {"error": "invalid_day"}
+
+
+def test_scorecard_endpoint(server):
+    port = server.server_address[1]
+    status, headers, body = _get(port, "/api/content/scorecard?anchor=2026-12-30")
+    assert status == 200
+    assert "application/json" in headers.get("content-type", "")
+    data = json.loads(body)
+    assert data["week_start"] == "2026-12-28" and data["week_end"] == "2027-01-03"
+    assert data["counts"]["total"] == 24
+    assert [l["key"] for l in data["layers"]] == ["output", "quality", "effect", "loop"]
+    assert [len(l["metrics"]) for l in data["layers"]] == [9, 3, 10, 2]
+    assert data["anchor"] == "2026-12-30"
+    layers = {l["key"]: {m["key"]: m for m in l["metrics"]} for l in data["layers"]}
+    assert layers["effect"]["engagement_rate"]["platforms"]["xiaohongshu"]["value"] == 0.16
+    assert isinstance(data["attention"], list)
+
+    status, _, body = _get(port, "/api/content/scorecard?anchor=bad-day")
+    assert status == 400
+    assert json.loads(body) == {"error": "invalid_day"}
+
+    status, body = _post(port, "/api/content/scorecard", {})
+    assert status == 405
+    assert body == {"error": "method_not_allowed"}
 
 
 def test_cadence_endpoint_matches_module(server):
@@ -349,7 +375,8 @@ def test_read_only_across_requests(server, env):
     port = server.server_address[1]
     before = _table_counts(env["db"])
     for path in ("/", "/api/content/board", "/api/content/item/i-pub",
-                 "/api/content/weekly?anchor=2026-12-30", "/api/content/inbox",
+                 "/api/content/weekly?anchor=2026-12-30",
+                 "/api/content/scorecard?anchor=2026-12-30", "/api/content/inbox",
                  "/api/content/platforms", "/api/content/item/nope", "/nope"):
         _get(port, path)
     assert _table_counts(env["db"]) == before

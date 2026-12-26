@@ -722,3 +722,226 @@ def weekly_review(anchor=None, now=None) -> dict:
         "loop": loop,
         "evaluations": evaluations,
     }
+
+# ── 指标体检（add-video-metrics-scorecard）──────────────────────────────────
+# 24 项指标按四层汇总成一张 scorecard：产出/质量/闭环取值 + 效果层按平台
+# 中位数与 28 天基线带判定；只读、确定性、不触网。评估口径全部复用
+# evaluate_metric / weekly_review，不新增第二套阈值。
+
+SCORECARD_VERSION = 1
+WEEK_EVALUATED_KEYS = (
+    "evidence_coverage", "review_pass_rate", "snapshot_ok_rate",
+    "snapshot_coverage", "lessons_active",
+)
+EFFECT_KEYS = tuple(METRIC_KEYS) + tuple(DERIVED_KEYS)
+
+
+def _scorecard_display(value, unit) -> str:
+    if value is None:
+        return "—"
+    if unit == "ratio":
+        return f"{round(float(value) * 100, 1)}%"
+    if isinstance(value, float):
+        if value.is_integer():
+            return str(int(value))
+        return f"{value:.4f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def _scorecard_median(values):
+    vals = [v for v in values if v is not None]
+    if not vals:
+        return None
+    return statistics.median(vals)
+
+
+def _scorecard_value(value, unit):
+    if value is None:
+        return None
+    if unit == "ratio":
+        return round(float(value), RATE_ROUND)
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def _scorecard_effect_state(states) -> str:
+    present = [s for s in states if s and s != "no_value"]
+    if not present:
+        return "no_value"
+    for wanted in ("alert", "below_baseline", "above_baseline", "healthy", "no_baseline"):
+        if wanted in present:
+            return wanted
+    return "no_value"
+
+
+def _scorecard_row(d, value, state, **extra) -> dict:
+    row = {
+        "key": d["key"],
+        "name": d["name"],
+        "layer": d["layer"],
+        "unit": d["unit"],
+        "grain": d["grain"],
+        "window": d["window"],
+        "sources": list(d["sources"]),
+        "owner": d["owner"],
+        "polarity": d["polarity"],
+        "threshold_policy": d["threshold_policy"],
+        "definition": d["definition"],
+        "value": value,
+        "display": _scorecard_display(value, d["unit"]),
+        "state": state,
+    }
+    if "floor" in d:
+        row["floor"] = d["floor"]
+    row.update(extra)
+    return row
+
+
+def build_scorecard(anchor=None, now=None) -> dict:
+    """四层 24 指标体检读面：当前值 + 状态 + 效果层平台基线 + 需关注项。只读。"""
+    weekly = weekly_review(anchor=anchor, now=now)
+    start_ep = _epoch(weekly["window"]["start"])
+    end_ep = _epoch(weekly["window"]["end"])
+    week_start_date = date.fromisoformat(weekly["week_start"])
+
+    conn = database.get_connection()
+    try:
+        _, _, valid_win = _window_snapshots(conn, start_ep, end_ep)
+        _, _, valid_back = _window_snapshots(conn, start_ep - BASE_DAYS * 86400, start_ep)
+    finally:
+        conn.close()
+
+    latest_win = _latest_per_item_platform(valid_win)
+    latest_back = _latest_per_item_platform(valid_back)
+
+    cur_vals = {}
+    for row in latest_win.values():
+        cur_vals.setdefault(row["platform"], []).append(derive_effect_metrics(row["metrics"]))
+    back_vals = {}
+    for row in latest_back.values():
+        back_vals.setdefault(row["platform"], []).append(derive_effect_metrics(row["metrics"]))
+    platforms = sorted(cur_vals)
+
+    effect_platforms = {}
+    for platform in platforms:
+        rows = cur_vals.get(platform, [])
+        backs = back_vals.get(platform, [])
+        back_epochs = [r["epoch"] for r in valid_back if r["platform"] == platform]
+        if back_epochs:
+            earliest_date = datetime.fromtimestamp(min(back_epochs), tz=CST).date()
+            days = min(BASE_DAYS, max(0, (week_start_date - earliest_date).days))
+        else:
+            days = 0
+        per_key = {}
+        for key in EFFECT_KEYS:
+            unit = _METRIC_INDEX[key]["unit"]
+            value = _scorecard_value(_scorecard_median(d.get(key) for d in rows), unit)
+            baseline_median = _scorecard_value(
+                _scorecard_median(d.get(key) for d in backs), unit
+            )
+            ev = evaluate_metric(
+                key, value, baseline_median=baseline_median, baseline_days=days
+            )
+            per_key[key] = {
+                "value": value,
+                "display": _scorecard_display(value, unit),
+                "state": ev["state"],
+                "baseline_median": baseline_median,
+                "baseline_days": days,
+                "band": ev["band"],
+                "items": len(rows),
+            }
+        effect_platforms[platform] = per_key
+
+    week_evals = {e["metric"]: e for e in weekly["evaluations"] if e.get("scope") == "week"}
+    slot_by_key = {s["key"]: s for s in weekly["output"]["slots"]}
+    quality = weekly["quality"]
+    loop = weekly["loop"]
+
+    rows_by_layer = {key: [] for key, _ in LAYERS}
+    rows = []
+    for d in METRIC_DEFS:
+        key, layer = d["key"], d["layer"]
+        if layer == "output":
+            value = slot_by_key.get(key, {}).get("value")
+            state = "no_policy" if value is not None else "no_value"
+            row = _scorecard_row(d, value, state)
+        elif layer in ("quality", "loop"):
+            value = (quality if layer == "quality" else loop).get(key)
+            state = week_evals.get(key, {}).get("state") or evaluate_metric(key, value)["state"]
+            row = _scorecard_row(d, value, state)
+        else:
+            flat_cur = [m.get(key) for plist in cur_vals.values() for m in plist]
+            value = _scorecard_value(_scorecard_median(flat_cur), d["unit"])
+            per_platform = {}
+            for platform in platforms:
+                entry = effect_platforms[platform][key]
+                per_platform[platform] = {
+                    "value": entry["value"],
+                    "display": entry["display"],
+                    "state": entry["state"],
+                    "baseline_median": entry["baseline_median"],
+                    "baseline_days": entry["baseline_days"],
+                    "band": entry["band"],
+                    "items": entry["items"],
+                }
+            state = _scorecard_effect_state(
+                [per_platform[p]["state"] for p in per_platform]
+            )
+            row = _scorecard_row(d, value, state, platforms=per_platform)
+        rows.append(row)
+        rows_by_layer[layer].append(row)
+
+    evaluations = []
+    for platform in platforms:
+        for key in EFFECT_KEYS:
+            entry = effect_platforms[platform][key]
+            ev = evaluate_metric(
+                key, entry["value"], baseline_median=entry["baseline_median"],
+                baseline_days=entry["baseline_days"],
+            )
+            ev["scope"] = f"platform:{platform}"
+            ev["metric_name"] = _METRIC_INDEX[key]["name"]
+            ev["layer"] = _METRIC_INDEX[key]["layer"]
+            evaluations.append(ev)
+    for key in WEEK_EVALUATED_KEYS:
+        value = quality[key] if key in quality else loop[key]
+        ev = evaluate_metric(key, value)
+        ev["scope"] = "week"
+        ev["metric_name"] = _METRIC_INDEX[key]["name"]
+        ev["layer"] = _METRIC_INDEX[key]["layer"]
+        evaluations.append(ev)
+
+    attention = [
+        {
+            **ev,
+            "display": _scorecard_display(ev["value"], _METRIC_INDEX[ev["metric"]]["unit"]),
+        }
+        for ev in evaluations
+        if ev["state"] == "alert"
+    ]
+
+    by_state = {}
+    for row in rows:
+        by_state[row["state"]] = by_state.get(row["state"], 0) + 1
+
+    return {
+        "version": SCORECARD_VERSION,
+        "anchor": weekly["anchor"],
+        "week_start": weekly["week_start"],
+        "week_end": weekly["week_end"],
+        "window": weekly["window"],
+        "counts": {
+            "total": len(rows),
+            "by_layer": {key: len(rows_by_layer[key]) for key, _ in LAYERS},
+            "by_state": dict(sorted(by_state.items())),
+            "alerts": len(attention),
+        },
+        "layers": [
+            {"key": key, "name": name, "metrics": rows_by_layer[key]}
+            for key, name in LAYERS
+        ],
+        "evaluations": evaluations,
+        "attention": attention,
+    }

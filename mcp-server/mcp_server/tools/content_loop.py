@@ -560,6 +560,18 @@ def metrics_weekly_review(anchor: Optional[str] = None) -> dict:
         return {"ok": False, "error": code}
 
 
+def metrics_scorecard(anchor: Optional[str] = None) -> dict:
+    """四层 24 指标体检（scorecard）：每项当前值/判定状态 + 效果层按平台 28 天基线带 + 需关注告警。
+    只读；口径复用指标字典与周复盘。"""
+    try:
+        return {"ok": True, **metrics_core.build_scorecard(anchor=anchor)}
+    except ValueError as exc:
+        code = str(exc)
+        if code not in ("invalid_day", "invalid_now"):
+            raise
+        return {"ok": False, "error": code}
+
+
 # ─── M2 add-video-content-attribution：确定性归因 v0（2 工具） ────────────────
 
 

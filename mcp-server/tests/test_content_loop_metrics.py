@@ -544,3 +544,153 @@ def test_missing_tables_do_not_raise(tmp_path, monkeypatch):
     assert r["effect"]["platforms"] == {}
     assert r["quality"]["snapshot_ok_rate"] is None
     assert r["loop"] == {"snapshot_coverage": None, "lessons_active": None}
+
+# ─── 指标体检 scorecard（add-video-metrics-scorecard）────────────────────────
+
+
+def test_scorecard_empty_db(env):
+    r = metrics.build_scorecard("2026-12-30")
+    assert r["version"] == metrics.SCORECARD_VERSION == 1
+    assert r["anchor"] == "2026-12-30"
+    assert r["week_start"] == "2026-12-28" and r["week_end"] == "2027-01-03"
+    assert r["counts"] == {
+        "total": 24,
+        "by_layer": {"output": 9, "quality": 3, "effect": 10, "loop": 2},
+        "by_state": {"no_value": 24},
+        "alerts": 0,
+    }
+    assert [l["key"] for l in r["layers"]] == ["output", "quality", "effect", "loop"]
+    assert [l["name"] for l in r["layers"]] == ["产出层", "质量层", "效果层", "闭环层"]
+    assert [l["metrics"].__len__() for l in r["layers"]] == [9, 3, 10, 2]
+    flat = [m for l in r["layers"] for m in l["metrics"]]
+    assert [m["key"] for m in flat if m["layer"] == "output"] == KPI_KEYS
+    for m in flat:
+        assert m["state"] == "no_value"
+        assert m["value"] is None and m["display"] == "—"
+        assert m["definition"] and m["owner"] and m["unit"]
+        if m["layer"] == "effect":
+            assert m["platforms"] == {}
+    assert r["attention"] == []
+    assert len(r["evaluations"]) == 5
+    assert all(e["scope"] == "week" and e["state"] == "no_value" for e in r["evaluations"])
+    assert r["evaluations"][-5:] and [e["metric"] for e in r["evaluations"]] == list(
+        metrics.WEEK_EVALUATED_KEYS
+    )
+
+
+def test_scorecard_invalid_day(env):
+    with pytest.raises(ValueError) as exc:
+        metrics.build_scorecard("bad-day")
+    assert str(exc.value) == "invalid_day"
+
+
+def test_scorecard_seeded_week(env):
+    _seed_week(env["db"])
+    r = metrics.build_scorecard("2026-12-30")
+    layers = {l["key"]: {m["key"]: m for m in l["metrics"]} for l in r["layers"]}
+    output = layers["output"]
+    assert [output[k]["value"] for k in KPI_KEYS] == [2, 1, 1, 1, 1, 1, 1, 1, 2]
+    assert all(output[k]["state"] == "no_policy" for k in KPI_KEYS)
+    assert output["topics_picked"]["display"] == "2"
+
+    quality = layers["quality"]
+    assert quality["evidence_coverage"]["value"] == 0.0
+    assert quality["evidence_coverage"]["state"] == "alert"
+    assert quality["evidence_coverage"]["display"] == "0.0%"
+    assert quality["review_pass_rate"]["state"] == "no_policy"
+    assert quality["snapshot_ok_rate"]["state"] == "healthy"
+    loop = layers["loop"]
+    assert loop["snapshot_coverage"]["value"] is None
+    assert loop["snapshot_coverage"]["state"] == "no_value"
+    assert loop["lessons_active"]["value"] == 2
+    assert loop["lessons_active"]["state"] == "no_policy"
+
+    effect = layers["effect"]
+    er = effect["engagement_rate"]
+    assert er["value"] == 0.16 and er["display"] == "16.0%"
+    assert er["state"] == "no_baseline"
+    pf = er["platforms"]["xiaohongshu"]
+    assert pf == {
+        "value": 0.16, "display": "16.0%", "state": "no_baseline",
+        "baseline_median": None, "baseline_days": 0, "band": None, "items": 1,
+    }
+    assert effect["views"]["display"] == "1000"
+    assert effect["views"]["value"] == 1000
+
+    assert r["counts"]["by_state"] == {
+        "alert": 1, "healthy": 1, "no_baseline": 10, "no_policy": 11, "no_value": 1,
+    }
+    assert r["counts"]["alerts"] == 1
+    assert len(r["attention"]) == 1
+    att = r["attention"][0]
+    assert att["metric"] == "evidence_coverage" and att["scope"] == "week"
+    assert att["layer"] == "quality" and att["state"] == "alert"
+    assert att["display"] == "0.0%"
+
+    # 1 个平台 × 10 效果指标 + 5 个周评估
+    assert len(r["evaluations"]) == 15
+    assert [e["metric"] for e in r["evaluations"][:10]] == list(metrics.EFFECT_KEYS)
+    assert {e["scope"] for e in r["evaluations"][:10]} == {"platform:xiaohongshu"}
+    assert [e["scope"] for e in r["evaluations"][10:]] == ["week"] * 5
+
+
+def test_scorecard_effect_baseline_and_alert(env):
+    db = env["db"]
+    for iid in ("p1", "p2", "p3"):
+        _exec(db, "INSERT INTO content_items (id, slug, title, status, source_evidence,"
+                  " created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+              (iid, iid, iid, "published", json.dumps({"src": "probe"}),
+               "2026-11-01T00:00:00+00:00", "2026-11-01T00:00:00+00:00"))
+    # 回看窗：xiaohongshu 基线 0.10（两天，days=28）；douyin 基线 0.10
+    _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+              " VALUES (?,?,?,?,?)",
+          ("p1", "xiaohongshu", "2026-11-30T00:00:00+08:00", "f", _ok_payload(1000, 100)))
+    _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+              " VALUES (?,?,?,?,?)",
+          ("p2", "xiaohongshu", "2026-12-01T10:00:00+08:00", "f", _ok_payload(1000, 100)))
+    _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+              " VALUES (?,?,?,?,?)",
+          ("p1", "douyin", "2026-11-30T00:00:00+08:00", "f", _ok_payload(1000, 100)))
+    # 本周：xiaohongshu 0.16（above_baseline）；douyin 0.0（alert）
+    _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+              " VALUES (?,?,?,?,?)",
+          ("p3", "xiaohongshu", "2026-12-29T10:00:00+08:00", "f", _ok_payload(1000, 100, 20, 30, 10)))
+    _exec(db, "INSERT INTO metrics_snapshots (content_item_id, platform, fetched_at, source, payload)"
+              " VALUES (?,?,?,?,?)",
+          ("p3", "douyin", "2026-12-29T11:00:00+08:00", "f", _ok_payload(1000, 0)))
+
+    r = metrics.build_scorecard("2026-12-30")
+    layers = {l["key"]: {m["key"]: m for m in l["metrics"]} for l in r["layers"]}
+    er = layers["effect"]["engagement_rate"]
+    assert er["state"] == "alert"  # 任一平台告警 → 总体 alert
+    assert er["platforms"]["xiaohongshu"]["state"] == "above_baseline"
+    assert er["platforms"]["xiaohongshu"]["baseline_median"] == 0.1
+    assert er["platforms"]["xiaohongshu"]["baseline_days"] == 28
+    assert er["platforms"]["xiaohongshu"]["band"] == [0.07, 0.13]
+    assert er["platforms"]["douyin"]["state"] == "alert"
+    assert er["platforms"]["douyin"]["band"] == [0.07, 0.13]
+    # 非率指标同样按基线带判定：views 本周 1000=基线 → healthy；douyin views 也 healthy
+    assert layers["effect"]["views"]["platforms"]["xiaohongshu"]["state"] == "healthy"
+    assert layers["effect"]["views"]["state"] == "healthy"
+
+    assert layers["quality"]["evidence_coverage"]["state"] == "healthy"
+    assert layers["loop"]["snapshot_coverage"]["value"] == 1.0
+    # 口径复用 weekly_review：snapshot_coverage 按 baseline_band 判定但周评估不带基线 → no_baseline
+    assert layers["loop"]["snapshot_coverage"]["state"] == "no_baseline"
+    # 告警：douyin 的点赞数 / 互动率 / 点赞率跌出基线带（views 等其余指标健康）
+    assert [(a["metric"], a["scope"], a["state"]) for a in r["attention"]] == [
+        ("likes", "platform:douyin", "alert"),
+        ("engagement_rate", "platform:douyin", "alert"),
+        ("like_rate", "platform:douyin", "alert"),
+    ]
+    assert r["counts"]["alerts"] == 3
+    er_att = next(a for a in r["attention"] if a["metric"] == "engagement_rate")
+    assert er_att["band"] == [0.07, 0.13]
+    assert er_att["display"] == "0.0%"
+
+
+def test_scorecard_is_read_only(env):
+    _seed_week(env["db"])
+    before = _table_counts(env["db"])
+    metrics.build_scorecard("2026-12-30")
+    assert _table_counts(env["db"]) == before

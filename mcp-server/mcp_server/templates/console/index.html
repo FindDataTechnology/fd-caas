@@ -6,8 +6,8 @@
 <meta name="vaas-console-token" content="__VAAS_CONSOLE_TOKEN__">
 <title>视频内容控制台</title>
 <style>
-  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #ffffff; --ink: #1d2129; --muted: #6b7280; --line: #e5e7eb; --accent: #2563eb; --warn: #b45309; --ok: #047857; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #0f1115; --card: #171a21; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a; --accent: #60a5fa; --warn: #f59e0b; --ok: #34d399; } }
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #ffffff; --ink: #1d2129; --muted: #6b7280; --line: #e5e7eb; --accent: #2563eb; --warn: #b45309; --bad: #b91c1c; --ok: #047857; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1115; --card: #171a21; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a; --accent: #60a5fa; --warn: #f59e0b; --bad: #f87171; --ok: #34d399; } }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 20px; font: 14px/1.55 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
   h1 { font-size: 20px; margin: 0; }
@@ -18,6 +18,10 @@
   .chip.ok { color: var(--ok); border-color: var(--ok); }
   .chip.no_data { color: var(--muted); }
   .chip.pending { color: var(--warn); border-color: var(--warn); }
+  .chip.healthy { color: var(--ok); border-color: var(--ok); }
+  .chip.alert { color: var(--bad); border-color: var(--bad); }
+  .chip.above_baseline, .chip.below_baseline { color: var(--accent); border-color: var(--accent); }
+  .chip.no_baseline, .chip.no_policy, .chip.no_value { color: var(--muted); }
   button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 5px 10px; }
   button:hover { border-color: var(--accent); }
   section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
@@ -33,6 +37,17 @@
   .slot .label { color: var(--muted); font-size: 12px; }
   .slot .value { font-size: 16px; font-weight: 600; }
   .slot.no_data .value { color: var(--muted); font-weight: 400; }
+  .sc-layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; margin-top: 8px; }
+  .sc-layer { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .sc-layer h3 { margin: 0 0 6px; font-size: 14px; }
+  .sc-metrics { display: flex; flex-direction: column; gap: 4px; }
+  .sc-metric { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .sc-metric:last-child { border-bottom: 0; }
+  .sc-metric .name { font-weight: 500; }
+  .sc-metric small { color: var(--muted); display: block; font-size: 11px; }
+  .sc-metric .val { display: flex; gap: 6px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #scorecard-counts { margin: 6px 0; }
+  #scorecard-attention { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
   .pf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 8px; }
   .pf-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
   .pf-card.attention { border-color: var(--warn); }
@@ -99,6 +114,14 @@
   <div id="weekly-range" class="muted"></div>
   <div id="weekly-slots" class="slots"></div>
   <div id="weekly-platforms"></div>
+</section>
+
+<section id="scorecard">
+  <h2>指标体系体检</h2>
+  <div id="scorecard-meta" class="muted"></div>
+  <div id="scorecard-counts" class="summary"></div>
+  <div id="scorecard-attention"></div>
+  <div id="scorecard-layers" class="sc-layers"></div>
 </section>
 
 <section id="cadence">
@@ -425,6 +448,77 @@
     });
   }
 
+  // ── 指标体系体检（24 指标四层 scorecard） ──
+  var METRIC_STATE_LABELS = {
+    healthy: "健康", alert: "需关注", above_baseline: "高于基线",
+    below_baseline: "低于基线", no_baseline: "缺基线", no_policy: "仅记录",
+    no_value: "无数据"
+  };
+  function stateLabel(state) { return METRIC_STATE_LABELS[state] || state || "—"; }
+  function stateChip(state) {
+    return el("span", "chip " + (state || "no_data"), stateLabel(state));
+  }
+
+  function renderScorecard(sc) {
+    var counts = sc.counts || {};
+    $("scorecard-meta").textContent = (sc.week_start || "") + " ~ " + (sc.week_end || "") +
+      " · 共 " + (counts.total || 0) + " 项指标 · 需关注 " + (counts.alerts || 0) + " 项";
+    var countsBox = $("scorecard-counts");
+    countsBox.textContent = "";
+    var byState = counts.by_state || {};
+    Object.keys(byState).forEach(function (st) {
+      if (!byState[st]) { return; }
+      countsBox.appendChild(el("span", "chip " + st, stateLabel(st) + " " + byState[st]));
+    });
+
+    var attBox = $("scorecard-attention");
+    attBox.textContent = "";
+    var att = sc.attention || [];
+    if (!att.length) {
+      attBox.appendChild(el("span", "chip healthy", "无告警：没有指标跌破阈值或基线带"));
+    } else {
+      attBox.appendChild(el("span", "muted", "需要关注："));
+      att.slice(0, 8).forEach(function (ev) {
+        var band = ev.band ? "（基线带 " + ev.band[0] + " ~ " + ev.band[1] + "）" : "";
+        var text = (ev.metric_name || ev.metric) + " · " + (ev.scope || "") + " · " +
+          (ev.display || "—") + band;
+        attBox.appendChild(el("span", "chip alert", text));
+      });
+    }
+
+    var layersBox = $("scorecard-layers");
+    layersBox.textContent = "";
+    (sc.layers || []).forEach(function (layer) {
+      var card = el("div", "sc-layer");
+      card.appendChild(el("h3", null, (layer.name || layer.key) + "（" + (layer.metrics || []).length + "）"));
+      var list = el("div", "sc-metrics");
+      (layer.metrics || []).forEach(function (m) {
+        var row = el("div", "sc-metric");
+        row.setAttribute("data-metric", m.key);
+        row.title = m.definition || "";
+        var left = el("div");
+        left.appendChild(el("span", "name", m.name));
+        var sub = [m.owner ? ("归属 " + m.owner) : "", m.unit || "", m.threshold_policy || ""].filter(Boolean).join(" · ");
+        left.appendChild(el("small", null, sub));
+        if (m.platforms) {
+          var parts = Object.keys(m.platforms).map(function (p) {
+            var pf = m.platforms[p];
+            return p + " " + (pf.display || "—") + "（" + stateLabel(pf.state) + "）";
+          });
+          if (parts.length) { left.appendChild(el("small", null, parts.join(" · "))); }
+        }
+        var right = el("div", "val");
+        right.appendChild(el("span", null, m.display || "—"));
+        right.appendChild(stateChip(m.state));
+        row.appendChild(left);
+        row.appendChild(right);
+        list.appendChild(row);
+      });
+      card.appendChild(list);
+      layersBox.appendChild(card);
+    });
+  }
+
   // ── 舰队日节奏（M10 九槽日 board） ──
   function renderCadence(board) {
     var counts = board.counts || {};
@@ -732,6 +826,10 @@
     return fetchJSON("/api/content/weekly").then(renderWeekly);
   }
 
+  function loadScorecard() {
+    return fetchJSON("/api/content/scorecard").then(renderScorecard);
+  }
+
   function loadCadence() {
     return fetchJSON("/api/content/cadence").then(renderCadence);
   }
@@ -746,7 +844,7 @@
 
   function loadAll() {
     showError("");
-    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadCadence(), loadPlatforms(), loadSyncHistory()]).catch(function (err) {
+    Promise.all([loadBoard(), loadInbox(), loadWeekly(), loadScorecard(), loadCadence(), loadPlatforms(), loadSyncHistory()]).catch(function (err) {
       showError("加载失败：" + err.message);
     });
   }

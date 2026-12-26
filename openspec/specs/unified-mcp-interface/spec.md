@@ -430,22 +430,22 @@ MUST 保持 23 个不变。`mcp-server/tool-surface.json` 的 `content-loop`（l
 
 ### Requirement: 指标读面工具（本地）
 
-系统 SHALL 在本地 stdio 工具面新增 2 个只读工具：`metric_dictionary` 与 `metrics_weekly_review`。
-两个工具 MUST 仅本地可用：hosted 形态（`VAAS_HOSTED=1`）MUST NOT 注册它们，hosted 工具面 MUST 保持 23 个
-不变。`mcp-server/tool-surface.json` 的 `content-loop`（level=internal）组 MUST 登记这两个工具。本地 stdio
-工具面总数 MUST 从 53 增至 55（在 M10 的 53 之后）。`metric_dictionary()` MUST 返回
-`{ok: true, **metric_dictionary}`；`metrics_weekly_review(anchor)` 合法时 MUST 返回
-`{ok: true, **weekly_review}`，非法 anchor MUST 返回 `{ok: false, error: "invalid_day"}`。
+系统 SHALL 在本地 stdio 工具面提供 3 个只读指标工具：`metric_dictionary`、`metrics_weekly_review` 与
+`metrics_scorecard`；三者 MUST 仅本地可用，hosted 形态（`VAAS_HOSTED=1`）MUST NOT 注册且保持 23 个。
+`mcp-server/tool-surface.json` 的 `content-loop` 组 MUST 登记三者。本地 stdio 工具面总数 MUST 为 60
+（content-loop 30）。`metric_dictionary()` MUST 返回指标字典；带 `anchor` 的两个工具合法时 MUST 返回
+`{ok: true, **读面}`，非法 anchor MUST 返回 `{ok: false, error: "invalid_day"}`。
 
 #### Scenario: 本地 stdio 工具面多出两个指标工具
 
 - **WHEN** 本地 stdio 形态列出工具
-- **THEN** 含 `metric_dictionary` 与 `metrics_weekly_review`，stdio 工具总数为 55（在 M10 的 53 之后再 +2）
+- **THEN** 含 `metric_dictionary`、`metrics_weekly_review` 与 `metrics_scorecard`，stdio 工具总数为 60
+  （23 hosted + 6 publish + 1 维护 + 30 content-loop）
 
 #### Scenario: 托管形态不暴露指标工具
 
 - **WHEN** 在 `VAAS_HOSTED=1` 下启动并列出工具
-- **THEN** 仍为 23 个，且不含 `metric_dictionary` / `metrics_weekly_review`
+- **THEN** 仍为 23 个，且不含 `metric_dictionary` / `metrics_weekly_review` / `metrics_scorecard`
 
 #### Scenario: 工具面清单自检通过
 

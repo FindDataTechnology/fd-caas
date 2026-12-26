@@ -5,6 +5,7 @@
   /api/content/board              台账列表（content_board）
   /api/content/item/<id_or_slug>  单条详情（content_item_view）
   /api/content/weekly?anchor=     周复盘（M11 weekly_review）
+  /api/content/scorecard?anchor=  指标体检（24 指标四层 scorecard + 基线判定）
   /api/content/cadence?day=       舰队日节奏 9 槽（M10 build_cadence_board）
   /api/content/inbox?limit=       闸口待办（M8 build_inbox）
   /api/content/platforms          平台健康读面（add-video-platform-adapters build_board）
@@ -60,7 +61,8 @@ WRITE_ROUTES = (
 )
 
 _READ_EXACT = ("/api/content/board", "/api/content/weekly", "/api/content/cadence",
-               "/api/content/inbox", "/api/content/platforms", "/api/content/sync/history")
+               "/api/content/inbox", "/api/content/platforms", "/api/content/sync/history",
+               "/api/content/scorecard")
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "console" / "index.html"
 
@@ -165,6 +167,16 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             anchor = _first(qs, "anchor") or None
             try:
                 data = metrics_core.weekly_review(anchor=anchor)
+            except ValueError as exc:
+                if str(exc) == "invalid_day":
+                    return self._error(400, "invalid_day")
+                raise
+            return self._send_json(200, data)
+
+        if path == "/api/content/scorecard":
+            anchor = _first(qs, "anchor") or None
+            try:
+                data = metrics_core.build_scorecard(anchor=anchor)
             except ValueError as exc:
                 if str(exc) == "invalid_day":
                     return self._error(400, "invalid_day")
