@@ -25,6 +25,7 @@ from typing import Any, Callable, Optional
 from . import fetchers, platform_adapters
 
 _POLL_MS = 250
+_CLEARED_RESPONSE_GRACE_S = 2.5
 _SNIPPET_LEN = 24
 _ID_ATTRS = ("data-id", "data-comment-id", "id", "data-cid")
 _ID_KEYS = ("comment_id", "id", "cid")
@@ -382,8 +383,9 @@ def _input_cleared_or_hidden(inp) -> bool:
 
 
 def _wait_for_reply_result(page, capture, inp, timeout_s):
-    """等回复提交响应（拿 platform_reply_id）；没截到响应时看输入框是否已清空/隐藏。"""
+    """等回复提交响应（拿 platform_reply_id）；输入框已清空/隐藏时再给响应一个宽限窗。"""
     deadline = time.time() + max(2.0, float(timeout_s))
+    cleared_at = None
     while True:
         if capture.get("replies"):
             raw = capture["replies"][-1]
@@ -393,9 +395,15 @@ def _wait_for_reply_result(page, capture, inp, timeout_s):
                     f"平台返回失败：{json.dumps(raw, ensure_ascii=False)[:200]}",
                 )
             return {"platform_reply_id": extract_reply_id(raw), "reply_response": raw}
+        now = time.time()
         if _input_cleared_or_hidden(inp):
-            return {"platform_reply_id": None, "reply_response": None}
-        if time.time() >= deadline:
+            # 页面 UI 清理（清空/隐藏输入框）常先于 response 监听回调；先等响应再判「无回执」，
+            # 避免平台已发送成功但 platform_reply_id 被丢成 None（CI 竞态）。
+            if cleared_at is None:
+                cleared_at = now
+            if now - cleared_at >= _CLEARED_RESPONSE_GRACE_S:
+                return {"platform_reply_id": None, "reply_response": None}
+        if now >= deadline and cleared_at is None:
             raise ReplySendError("send_failed", "点发送后未收到平台回复响应，输入框也未清空")
         page.wait_for_timeout(_POLL_MS)
 

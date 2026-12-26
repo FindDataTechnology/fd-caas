@@ -346,6 +346,69 @@ def test_send_reply_on_fixture_page_end_to_end():
 
 
 @needs_browser
+def test_send_reply_waits_for_response_after_input_cleared():
+    """UI 先清空/隐藏输入框、平台响应稍后才回来时，仍应等到 platform_reply_id（CI 竞态回归）。"""
+    comment_payload = {"data": {"comments": [
+        {"id": "c100", "content": "这个脚本怎么报名？", "sub_comments": []}]}}
+    reply_payload = {"success": True, "data": {"comment": {"id": "r-900"}}}
+    html = """<!doctype html><html><body><div id="app"><div class="comments-container">
+<div class="comment-item"><span class="author">阿明</span><div class="content">这个脚本怎么报名？</div>
+<button class="reply" type="button">回复</button>
+<div class="reply-area" style="display:none"><textarea class="reply-input"></textarea>
+<button class="send-btn" type="button">发送</button></div></div></div></div>
+<script>
+fetch('/api/sns/web/v1/comment/page');
+var item = document.querySelector('.comment-item');
+item.querySelector('.reply').addEventListener('click', function(){
+  item.querySelector('.reply-area').style.display = 'block';
+  item.querySelector('.reply-input').focus();
+});
+item.querySelector('.send-btn').addEventListener('click', function(){
+  var ta = item.querySelector('.reply-input');
+  var text = ta.value;
+  item.querySelector('.reply-area').style.display = 'none';
+  ta.value = '';
+  setTimeout(function(){
+    fetch('/api/sns/web/v1/comment/post', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({content: text})});
+  }, 700);
+});
+</script></body></html>"""
+    from playwright.sync_api import sync_playwright
+    pw = sync_playwright().start()
+    try:
+        browser = pw.chromium.launch(headless=True, channel="chrome")
+    except Exception:
+        browser = pw.chromium.launch(headless=True)
+    page = browser.new_context().new_page()
+
+    def handle(route):
+        url = route.request.url
+        if "comment/page" in url:
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(comment_payload))
+        elif "comment/post" in url:
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(reply_payload))
+        else:
+            route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+
+    page.route("**/*", handle)
+    try:
+        profile = reply_send.PLATFORM_PROFILES["xiaohongshu"]
+        capture = reply_send.attach_capture(page, profile)
+        page.goto(XHS_URL, wait_until="domcontentloaded")
+        result = reply_send.send_reply_on_page(
+            page, "xiaohongshu", "c100", "已私信你啦", timeout=10,
+            capture=capture, post_url=XHS_URL, goto=False,
+        )
+        assert result["sent"] is True
+        assert result["platform_reply_id"] == "r-900"
+    finally:
+        browser.close()
+        pw.stop()
+
+
+@needs_browser
 def test_send_reply_on_fixture_page_platform_failure():
     comment_payload = {"data": {"comments": [
         {"id": "c100", "content": "这个脚本怎么报名？", "sub_comments": []}]}}
